@@ -53,6 +53,47 @@ public sealed class BankingFeedService(
         return file;
     }
 
+    public async Task<LedgerCashReconciliation> ReconcileLedgerCashAsync(
+        int companyId,
+        DateOnly fromDate,
+        DateOnly toDate,
+        IReadOnlyCollection<int> accountIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(accountIds);
+        if (companyId <= 0 || fromDate > toDate)
+            throw new FinancePostingValidationException("A valid company and ordered reconciliation dates are required.");
+
+        var selected = accountIds.Distinct().Order().ToArray();
+        if (selected.Length == 0 || selected.Any(id => id <= 0))
+            throw new FinancePostingValidationException("Select at least one valid cash account.");
+
+        // One statement: account ownership and both balances are read from the same PostgreSQL snapshot.
+        // Historical reports may explicitly include an inactive account; guessing from names or using
+        // today's role mappings would silently redefine the historical scope.
+        var balances = await context.ChartOfAccounts.AsNoTracking()
+            .Where(account => account.CompanyId == companyId && selected.Contains(account.Id)
+                && !account.IsGroupAccount && account.AccountClass == AccountClass.Asset)
+            .Select(account => new
+            {
+                Opening = context.JournalLines
+                    .Where(line => line.CompanyId == companyId && line.ChartOfAccountId == account.Id
+                        && line.JournalEntry.CompanyId == companyId && line.JournalEntry.PostingDate < fromDate)
+                    .Sum(line => (decimal?)(line.Debit - line.Credit)) ?? 0m,
+                Closing = context.JournalLines
+                    .Where(line => line.CompanyId == companyId && line.ChartOfAccountId == account.Id
+                        && line.JournalEntry.CompanyId == companyId && line.JournalEntry.PostingDate <= toDate)
+                    .Sum(line => (decimal?)(line.Debit - line.Credit)) ?? 0m
+            })
+            .ToListAsync(cancellationToken);
+
+        if (balances.Count != selected.Length)
+            throw new FinancePostingValidationException("All selected cash accounts must be company asset ledger accounts.");
+
+        return new LedgerCashReconciliation(companyId, fromDate, toDate, selected,
+            balances.Sum(balance => balance.Opening), balances.Sum(balance => balance.Closing));
+    }
+
     public async Task<CashFlowStatementReport> GenerateCashFlowStatementAsync(
         int companyId,
         DateOnly fromDate,

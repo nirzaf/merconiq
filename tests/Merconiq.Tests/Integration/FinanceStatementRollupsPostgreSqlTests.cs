@@ -1,3 +1,4 @@
+using Merconiq.Core.Exceptions;
 using FluentAssertions;
 using Merconiq.Core.Entities;
 using Merconiq.Core.Interfaces;
@@ -108,6 +109,72 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
 
         statementA.Rollups.Single(line => line.AccountCode == "4000").Amount.Should().Be(100m);
         statementA.Rollups.Should().OnlyContain(line => line.ChartOfAccountId != chartB["4000"]);
+    }
+
+    [PostgreSqlFact]
+    public async Task CashReconciliation_UsesExplicitAccountsAndExcludesInternalAndNoncashTransfers()
+    {
+        var tenantId = $"cash-flow-{Guid.NewGuid():N}";
+        var companyId = await CreateCompanyAsync(tenantId, "CASH-FLOW");
+        var accounts = await CreateChartAsync(tenantId, companyId);
+        await CreateFiscalYearAsync(tenantId, companyId);
+        var day = new DateOnly(Today().Year, 10, 15);
+
+        await using var setup = _fixture.CreateContext(tenantId);
+        ChartOfAccount Account(string code, string name, AccountClass accountClass) => new()
+        {
+            CompanyId = companyId, AccountCode = code, Name = name, AccountType = "Ledger", AccountClass = accountClass
+        };
+        var till = Account("1010", "Petty cash", AccountClass.Asset);
+        var equipment = Account("1500", "Equipment", AccountClass.Asset);
+        var borrowing = Account("2200", "Notes payable", AccountClass.Liability);
+        setup.ChartOfAccounts.AddRange(till, equipment, borrowing);
+        await setup.SaveChangesAsAsync(Actor);
+        setup.CompanyAccountMappings.AddRange(
+            new CompanyAccountMapping { CompanyId = companyId, Role = AccountPostingRole.Bank, ChartOfAccountId = accounts["1000"] },
+            new CompanyAccountMapping { CompanyId = companyId, Role = AccountPostingRole.CashOnHand, ChartOfAccountId = till.Id });
+        await setup.SaveChangesAsAsync(Actor);
+
+        await PostAsync(tenantId, companyId, day.AddDays(-1), "Opening cash", "CF-OPEN",
+            Line(accounts["1000"], 500m, 0m), Line(accounts["3000"], 0m, 500m));
+        await PostAsync(tenantId, companyId, day, "Cash sale", "CF-SALE",
+            Line(accounts["1000"], 120m, 0m), Line(accounts["4100"], 0m, 120m));
+        await PostAsync(tenantId, companyId, day, "Borrowing proceeds", "CF-DEBT",
+            Line(accounts["1000"], 1000m, 0m), Line(borrowing.Id, 0m, 1000m));
+        await PostAsync(tenantId, companyId, day, "Transfer bank to petty cash", "CF-TRANSFER",
+            Line(till.Id, 75m, 0m), Line(accounts["1000"], 0m, 75m));
+        await PostAsync(tenantId, companyId, day, "Equipment financed without cash", "CF-ASSET",
+            Line(equipment.Id, 300m, 0m), Line(borrowing.Id, 0m, 300m));
+
+        await using var context = _fixture.CreateContext(tenantId);
+        var service = new BankingFeedService(context, NullLogger<BankingFeedService>.Instance);
+        await PostAsync(tenantId, companyId, day.AddDays(1), "Later cash sale", "CF-LATER",
+            Line(accounts["1000"], 20m, 0m), Line(accounts["4100"], 0m, 20m));
+
+        var report = await service.ReconcileLedgerCashAsync(companyId, day, day,
+            [till.Id, accounts["1000"], till.Id]);
+        report.AccountIds.Should().BeEquivalentTo(new[] { till.Id, accounts["1000"] });
+        report.OpeningBalance.Should().Be(500m);
+        report.NetMovement.Should().Be(1120m);
+        report.ClosingBalance.Should().Be(1620m);
+
+        var later = await service.ReconcileLedgerCashAsync(companyId, day.AddDays(1), day.AddDays(1),
+            [till.Id, accounts["1000"]]);
+        later.OpeningBalance.Should().Be(1620m);
+        later.ClosingBalance.Should().Be(1640m);
+
+        var otherCompany = await CreateCompanyAsync(tenantId, "CASH-OTHER");
+        var otherAccounts = await CreateChartAsync(tenantId, otherCompany);
+        var foreignCompany = () => service.ReconcileLedgerCashAsync(companyId, day, day,
+            [accounts["1000"], otherAccounts["1000"]]);
+        await foreignCompany.Should().ThrowAsync<FinancePostingValidationException>();
+        var nonAsset = () => service.ReconcileLedgerCashAsync(companyId, day, day, [borrowing.Id]);
+        await nonAsset.Should().ThrowAsync<FinancePostingValidationException>();
+
+        await using var foreignContext = _fixture.CreateContext($"other-{tenantId}");
+        var foreignService = new BankingFeedService(foreignContext, NullLogger<BankingFeedService>.Instance);
+        var foreignTenant = () => foreignService.ReconcileLedgerCashAsync(companyId, day, day, [till.Id]);
+        await foreignTenant.Should().ThrowAsync<FinancePostingValidationException>();
     }
 
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);

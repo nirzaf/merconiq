@@ -34,6 +34,9 @@ public interface IShopFloorService
 public interface IBankingFeedService
 {
     Task<BankStatementFile> ImportStatementAsync(ImportBankStatementRequest request, string actor, CancellationToken cancellationToken = default);
+    Task<LedgerCashReconciliation> ReconcileLedgerCashAsync(
+        int companyId, DateOnly fromDate, DateOnly toDate, IReadOnlyCollection<int> accountIds,
+        CancellationToken cancellationToken = default);
     Task<CashFlowStatementReport> GenerateCashFlowStatementAsync(int companyId, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default);
 }
 

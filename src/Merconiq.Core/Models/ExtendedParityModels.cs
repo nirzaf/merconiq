@@ -93,6 +93,21 @@ public sealed record ImportBankStatementRequest(
     decimal ClosingBalance,
     IReadOnlyList<ImportBankStatementLine> Lines);
 
+/// <summary>
+/// Ledger balances for the explicitly selected accounts, in company base currency.
+/// This reconciles movements; it does not classify operating, investing or financing flows.
+/// </summary>
+public sealed record LedgerCashReconciliation(
+    int CompanyId,
+    DateOnly FromDate,
+    DateOnly ToDate,
+    IReadOnlyList<int> AccountIds,
+    decimal OpeningBalance,
+    decimal ClosingBalance)
+{
+    public decimal NetMovement => ClosingBalance - OpeningBalance;
+}
+
 public sealed record CashFlowStatementReport(
     int CompanyId,
     DateOnly FromDate,
