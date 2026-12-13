@@ -177,6 +177,41 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
         await foreignTenant.Should().ThrowAsync<FinancePostingValidationException>();
     }
 
+    [PostgreSqlFact]
+    public async Task CashReconciliation_UsesReversalPostingDateWithoutRewritingOriginalPeriod()
+    {
+        var tenantId = $"cash-reversal-{Guid.NewGuid():N}";
+        var companyId = await CreateCompanyAsync(tenantId, "CASH-REVERSAL");
+        var accounts = await CreateChartAsync(tenantId, companyId);
+        await CreateFiscalYearAsync(tenantId, companyId);
+        var saleDate = new DateOnly(Today().Year, 10, 15);
+        var reversalDate = saleDate.AddDays(1);
+        var cashAccount = accounts["1000"];
+
+        var posted = await WithPostingAsync(tenantId, service => service.PostAsync(
+            new JournalPostingRequest(companyId, saleDate, "USD", "Cash receipt", "Manual",
+                "CF-REVERSE-ORIGINAL", "Post", 1,
+                [Line(cashAccount, 120m, 0m), Line(accounts["4100"], 0m, 120m)]), Actor));
+        var request = new ReverseJournalRequest(companyId, posted.JournalEntryId, "Duplicate receipt", reversalDate);
+        var reversal = await WithPostingAsync(tenantId, service => service.ReverseAsync(request, Actor));
+        var replay = await WithPostingAsync(tenantId, service => service.ReverseAsync(request, Actor));
+        replay.Replayed.Should().BeTrue();
+        replay.JournalEntryId.Should().Be(reversal.JournalEntryId);
+
+        await using var context = _fixture.CreateContext(tenantId);
+        var service = new BankingFeedService(context, NullLogger<BankingFeedService>.Instance);
+        var originalPeriod = await service.ReconcileLedgerCashAsync(companyId, saleDate, saleDate, [cashAccount]);
+        var reversalPeriod = await service.ReconcileLedgerCashAsync(companyId, reversalDate, reversalDate, [cashAccount]);
+        var combined = await service.ReconcileLedgerCashAsync(companyId, saleDate, reversalDate, [cashAccount]);
+
+        (originalPeriod.OpeningBalance, originalPeriod.NetMovement, originalPeriod.ClosingBalance)
+            .Should().Be((0m, 120m, 120m));
+        (reversalPeriod.OpeningBalance, reversalPeriod.NetMovement, reversalPeriod.ClosingBalance)
+            .Should().Be((120m, -120m, 0m));
+        (combined.OpeningBalance, combined.NetMovement, combined.ClosingBalance)
+            .Should().Be((0m, 0m, 0m));
+    }
+
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);
 
     private static JournalLineInput Line(int accountId, decimal debit, decimal credit) =>

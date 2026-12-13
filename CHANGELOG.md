@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Year-end adjustment period (period 13) that accepts only journals explicitly targeted at the fiscal year end.
 - Per-period posting locks on individual chart accounts, enforced by the posting kernel, reversals included.
 - Bank statement import with reviewed one-to-one matching and a reconciliation report.
+- PostgreSQL regression coverage for cash reconciliation across dated journal reversals and duplicate reversal requests. The existing cash-flow report is unchanged.
 - Fixed assets: register, capitalization, monthly straight-line depreciation with replay-safe runs, and disposal with gain or loss.
 - Employee expense claims: submit, approve (posts against the employee payable), reject with reason, and pay from the bank.
 - Customer credit limits, with invoice blocking over the limit and reviewer overrides that record a reason.
