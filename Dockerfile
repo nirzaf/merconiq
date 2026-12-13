@@ -31,6 +31,14 @@ RUN mkdir -p /app/data/keys
 
 # === Runtime Stage ===
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.16 AS runtime
+# Keep the Noble runtime patched for CVE-2026-136270 until the base refresh contains it.
+RUN apt-get -o APT::Update::Error-Mode=any update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade libc6 libc-bin \
+    && for package in libc6 libc-bin; do \
+        version="$(dpkg-query -W -f='${Version}' "$package")"; \
+        dpkg --compare-versions "$version" ge 2.39-0ubuntu8.13 || exit 1; \
+    done \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 # Copy published files with ownership set to the built-in 'app' user (UID 1654)
