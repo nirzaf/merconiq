@@ -153,7 +153,7 @@ public sealed class StockReturnPostgreSqlIntegrationTests(PostgreSqlIntegrationF
 
         await using (var context = fixture.CreateContext(tenant))
         {
-            var directUpdate = () => context.Database.ExecuteSqlInterpolatedAsync(
+            var directUpdate = () => context.Database.ExecuteSqlAsync(
                 $"UPDATE \"StockTransactions\" SET \"Notes\" = {"forbidden"} WHERE \"Id\" = {saleId}");
             await directUpdate.Should().ThrowAsync<PostgresException>()
                 .Where(exception => exception.SqlState == "55000");

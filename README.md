@@ -21,7 +21,7 @@ Merconiq is an open-source business management platform built with .NET and Post
 
 | Layer | Technology |
 |-------|-----------|
-| Runtime | .NET SDK 10.0.300, ASP.NET Core MVC |
+| Runtime | .NET SDK 11.0.101, ASP.NET Core MVC |
 | Database | PostgreSQL 16 + Entity Framework Core 10 |
 | UI | MudBlazor 9 (responsive, no Bootstrap) |
 | CQRS | MediatR 12 |
@@ -107,7 +107,7 @@ Set `DB_PASSWORD` and `JWT_SECRET` in `.env` before starting. There are no commi
 
 ### Manual Setup
 
-**Prerequisites:** .NET SDK 10.0.300 exactly (the repository pins this in `global.json`), PostgreSQL 16+, and Docker Desktop in Linux-container mode when running the PostgreSQL integration phase.
+**Prerequisites:** .NET SDK 11.0.101 exactly (the repository pins this in `global.json`), PostgreSQL 16+, and Docker Desktop in Linux-container mode when running the PostgreSQL integration phase.
 
 ```bash
 # 1. Create the database

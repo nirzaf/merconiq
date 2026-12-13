@@ -27,7 +27,7 @@ internal static class WebhookDeliveryLeaseStore
 
         EnsurePostgreSqlProvider(db);
 
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await db.Database.ExecuteSqlAsync($"""
             WITH candidate AS (
                 SELECT "Id"
                 FROM "WebhookDeliveries"
@@ -103,7 +103,7 @@ internal static class WebhookDeliveryLeaseStore
 
         EnsurePostgreSqlProvider(db);
         return await db.WebhookDeliveries
-            .FromSqlInterpolated($"""
+            .FromSql($"""
                 SELECT *
                 FROM "WebhookDeliveries"
                 WHERE "Id" = {deliveryId}
@@ -161,7 +161,7 @@ internal static class WebhookDeliveryLeaseStore
         }
 
         EnsurePostgreSqlProvider(db);
-        var affectedRows = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var affectedRows = await db.Database.ExecuteSqlAsync($"""
             UPDATE "WebhookDeliveries"
             SET "Status" = 'DeadLetter',
                 "LastError" = {WebhookPayloadPolicy.OversizedEnvelopeDiagnostic},

@@ -567,12 +567,12 @@ public sealed class StockValuationPostgreSqlIntegrationTests
 
         await using var update = _fixture.CreateContext(tenantId);
         var entryId = await update.StockValuationEntries.Select(entry => entry.Id).SingleAsync();
-        var updateAct = () => update.Database.ExecuteSqlInterpolatedAsync(
+        var updateAct = () => update.Database.ExecuteSqlAsync(
             $"UPDATE \"StockValuationEntries\" SET \"TotalValue\" = 0 WHERE \"Id\" = {entryId}");
         await updateAct.Should().ThrowAsync<PostgresException>();
 
         await using var delete = _fixture.CreateContext(tenantId);
-        var deleteAct = () => delete.Database.ExecuteSqlInterpolatedAsync(
+        var deleteAct = () => delete.Database.ExecuteSqlAsync(
             $"DELETE FROM \"StockValuationEntries\" WHERE \"Id\" = {entryId}");
         await deleteAct.Should().ThrowAsync<PostgresException>();
     }

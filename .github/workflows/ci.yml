@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 env:
-  DOTNET_VERSION: 10.0.300
+  DOTNET_VERSION: 11.0.101
 
 permissions:
   contents: read

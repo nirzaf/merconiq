@@ -50,7 +50,7 @@ public sealed class OrganizationPostgreSqlIntegrationTests(PostgreSqlIntegration
         await using var blocker = fixture.CreateContext(tenantId, $"organization-blocker-{token}");
         await blocker.Database.BeginTransactionAsync();
         await blocker.Companies
-            .FromSqlInterpolated($"SELECT * FROM \"Companies\" WHERE \"Id\" = {companyId} FOR UPDATE")
+            .FromSql($"SELECT * FROM \"Companies\" WHERE \"Id\" = {companyId} FOR UPDATE")
             .SingleAsync();
 
         var deactivate = RunCompanyUpdateAsync(fixture, tenantId, deactivateApp, companyId, isActive: false);

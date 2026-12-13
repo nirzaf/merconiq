@@ -131,7 +131,7 @@ public sealed class PurchaseOrderApprovalPostgreSqlIntegrationTests(PostgreSqlIn
             upgraded.ApprovedCommercialVersion.Should().Be(1);
             using var snapshot = System.Text.Json.JsonDocument.Parse(upgraded.ApprovedCommercialSnapshotJson!);
             snapshot.RootElement.GetProperty("supplierName").GetString().Should().Be("Legacy approved supplier");
-            snapshot.RootElement.GetProperty("orderDate").GetDateTime().Should().Be(upgraded.OrderDate);
+            snapshot.RootElement.GetProperty("orderDate").GetDateTimeOffset().UtcDateTime.Should().Be(upgraded.OrderDate);
             snapshot.RootElement.GetProperty("companyId").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
             snapshot.RootElement.GetProperty("lines")[0].GetProperty("unitOfMeasureCode").GetString().Should().Be("EA");
             snapshot.RootElement.GetProperty("lines")[0].GetProperty("grossAmount").GetDecimal().Should().Be(8m);
@@ -705,7 +705,7 @@ public sealed class PurchaseOrderApprovalPostgreSqlIntegrationTests(PostgreSqlIn
 
         Func<Task> bypass = async () =>
         {
-            await context.Database.ExecuteSqlInterpolatedAsync(
+            await context.Database.ExecuteSqlAsync(
                 $"UPDATE \"PurchaseOrders\" SET \"Status\" = 'Approved' WHERE \"Id\" = {order.Id}");
         };
         var constraintFailure = await FluentActions.Awaiting(bypass).Should().ThrowAsync<PostgresException>();

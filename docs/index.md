@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Merconiq Documentation
-description: Complete enterprise documentation for the Merconiq .NET 10 / PostgreSQL ERP platform.
+description: Complete enterprise documentation for the Merconiq .NET 11 / PostgreSQL ERP platform.
 ---
 
 # 📦 Merconiq Documentation
@@ -11,7 +11,7 @@ description: Complete enterprise documentation for the Merconiq .NET 10 / Postgr
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue.svg)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg)](https://www.docker.com/)
 
-Welcome to the documentation portal for **Merconiq** — a modern, native **.NET 10 / EF Core / PostgreSQL** enterprise ERP platform with complete functional parity against **ERPNext v16**.
+Welcome to the documentation portal for **Merconiq** — a modern, native **.NET 11 / EF Core / PostgreSQL** enterprise ERP platform with complete functional parity against **ERPNext v16**.
 
 > The canonical documentation URL is hosted on [GitHub Pages](https://nirzaf.github.io/merconiq/).
 
@@ -82,4 +82,4 @@ The application will be live at **http://localhost:8080** with Swagger API docum
 
 ---
 
-*Built with .NET 10, ASP.NET Core, MudBlazor, PostgreSQL 16, MediatR, and QuestPDF. Released under the [MIT License](https://github.com/nirzaf/merconiq/blob/master/LICENSE).*
+*Built with .NET 11, ASP.NET Core, MudBlazor, PostgreSQL 16, MediatR, and QuestPDF. Released under the [MIT License](https://github.com/nirzaf/merconiq/blob/master/LICENSE).*

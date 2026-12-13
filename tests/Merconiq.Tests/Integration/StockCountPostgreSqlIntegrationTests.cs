@@ -97,7 +97,7 @@ public sealed class StockCountPostgreSqlIntegrationTests(PostgreSqlIntegrationFi
 
         await using var appendOnly = fixture.CreateContext(tenantId, "stock-count-variance-append-only");
         var mutationError = await Assert.ThrowsAsync<PostgresException>(async () =>
-            await appendOnly.Database.ExecuteSqlInterpolatedAsync(
+            await appendOnly.Database.ExecuteSqlAsync(
                 $"UPDATE \"StockCountVariances\" SET \"Reason\" = 'edited' WHERE \"StockCountLineId\" = {line.Id} AND \"TenantId\" = {tenantId}"));
         mutationError.SqlState.Should().Be("55000");
     }
@@ -325,7 +325,7 @@ public sealed class StockCountPostgreSqlIntegrationTests(PostgreSqlIntegrationFi
 
         await using var appendOnlyContext = fixture.CreateContext(tenantId, "stock-count-append-only-check");
         var mutationError = await Assert.ThrowsAsync<PostgresException>(async () =>
-            await appendOnlyContext.Database.ExecuteSqlInterpolatedAsync(
+            await appendOnlyContext.Database.ExecuteSqlAsync(
                 $"UPDATE \"StockCountObservations\" SET \"CountedQuantity\" = 14 WHERE \"StockCountLineId\" = {line.Id} AND \"TenantId\" = {tenantId}"));
         mutationError.SqlState.Should().Be("55000");
     }

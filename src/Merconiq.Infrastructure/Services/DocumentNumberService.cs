@@ -27,7 +27,7 @@ public sealed class DocumentNumberService(InventoryDbContext context, IUnitOfWor
                 // tenant/company/type/period tuple without holding a process-local lock.
                 var lockKey = string.Create(CultureInfo.InvariantCulture,
                     $"{context.CurrentTenantId}\u001f{companyId}\u001f{documentType}\u001f{period}");
-                await context.Database.ExecuteSqlInterpolatedAsync(
+                await context.Database.ExecuteSqlAsync(
                     $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
                     cancellationToken);
             }

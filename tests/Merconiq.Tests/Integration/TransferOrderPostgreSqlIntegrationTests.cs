@@ -809,7 +809,7 @@ public sealed class TransferOrderPostgreSqlIntegrationTests(PostgreSqlIntegratio
         (await operation.StockValuationBuckets.Where(bucket => bucket.ItemId == seeded.ItemId)
                 .SumAsync(bucket => bucket.Value)).Should().Be(1000m);
 
-        await FluentAssertions.FluentActions.Invoking(() => operation.Database.ExecuteSqlInterpolatedAsync(
+        await FluentAssertions.FluentActions.Invoking(() => operation.Database.ExecuteSqlAsync(
                 $"UPDATE \"TransferTransitSettlements\" SET \"Reason\" = {"forbidden"}"))
             .Should().ThrowAsync<Npgsql.PostgresException>()
             .Where(exception => exception.SqlState == "55000");

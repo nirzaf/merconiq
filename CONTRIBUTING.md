@@ -38,7 +38,7 @@ Please read and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
    dotnet build --no-restore --configuration Release
    dotnet test --no-build --configuration Release
    ```
-   The repository pins the SDK to exactly **.NET 10.0.300** in `global.json` (`rollForward` is disabled); install that SDK before running these commands. A generic .NET 10 installation is not sufficient.
+   The repository pins the SDK to exactly **.NET 11.0.101** in `global.json` (`rollForward` is disabled); install that SDK before running these commands. A generic .NET 11 installation is not sufficient.
 6. **Run the PostgreSQL phase** when a change involves relational constraints, transactions, concurrency, persistence boundaries, migrations, or API behavior that depends on PostgreSQL:
    ```bash
    RUN_POSTGRES_TESTS=true dotnet test tests/Merconiq.Tests/Merconiq.Tests.csproj \

@@ -975,7 +975,7 @@ public sealed class StockReservationPostgreSqlIntegrationTests(PostgreSqlIntegra
 
         await using (var legacyWriter = fixture.CreateContext(tenant))
         {
-            await legacyWriter.Database.ExecuteSqlInterpolatedAsync(
+            await legacyWriter.Database.ExecuteSqlAsync(
                 $"UPDATE \"StockInHand\" SET \"ExpiryDate\" = {legacyExpiry} WHERE \"Id\" = {stockId}");
         }
 

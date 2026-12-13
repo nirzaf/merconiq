@@ -338,7 +338,7 @@ public sealed class DocumentIdentityService(
 
         var lockKey = string.Create(CultureInfo.InvariantCulture,
             $"{context.CurrentTenantId}\u001f{requestScope}\u001f{requestKey}");
-        await context.Database.ExecuteSqlInterpolatedAsync(
+        await context.Database.ExecuteSqlAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
             cancellationToken);
     }

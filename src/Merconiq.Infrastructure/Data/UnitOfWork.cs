@@ -339,7 +339,7 @@ public class UnitOfWork : IUnitOfWork
         if (string.IsNullOrWhiteSpace(_context.CurrentTenantId))
             throw new InvalidOperationException("A resolved tenant is required to acquire advisory locks.");
 
-        await _context.Database.ExecuteSqlInterpolatedAsync(
+        await _context.Database.ExecuteSqlAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
             cancellationToken);
     }

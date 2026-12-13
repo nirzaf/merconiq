@@ -1,13 +1,13 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0.300 AS migrator
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS migrator
 WORKDIR /src
 
-COPY Merconiq.sln .
+COPY Merconiq.sln global.json ./
 COPY src/Merconiq.Web/Merconiq.Web.csproj src/Merconiq.Web/
 COPY src/Merconiq.Core/Merconiq.Core.csproj src/Merconiq.Core/
 COPY src/Merconiq.Infrastructure/Merconiq.Infrastructure.csproj src/Merconiq.Infrastructure/
 
 RUN dotnet restore src/Merconiq.Web/Merconiq.Web.csproj
-RUN dotnet tool install --global dotnet-ef --version 10.0.9
+RUN dotnet tool install --global dotnet-ef --version 11.0.1
 ENV PATH="/root/.dotnet/tools:${PATH}"
 
 COPY . .

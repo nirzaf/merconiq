@@ -28,10 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Commission accruals and dunning notices require a posted invoice for the selected tenant, company, and customer. Dunning calculations count only payment allocations in that scope. Invalid percentages, levels, and negative charges are rejected. No database migration or public API changes are required.
-- The Docker build stages use the SDK pinned by `global.json` (10.0.300).
+- The Docker build stages use the SDK pinned by `global.json` (11.0.101).
 
 ### Changed
 
+- Align application builds and migration tooling with the pinned .NET 11 SDK and C# 15.
 - Renamed the project from Stockpile to Merconiq.
 - Renamed the .NET solution, projects, assemblies, and root namespaces.
 - Updated application, documentation, CI/CD, and container branding.
