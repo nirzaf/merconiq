@@ -106,11 +106,20 @@ public sealed class BankingFeedService(
             ReversalOf = (int?)null,
             Debit = lines.Where(line => line.ChartOfAccountId == account.Id && line.JournalEntry.PostingDate < fromDate)
                 .Sum(line => (decimal?)(line.Debit - line.Credit)) ?? 0m,
-            Credit = 0m
+            Credit = 0m,
+            JournalDebit = 0m,
+            JournalCredit = 0m
         });
         var movements = lines
             .Where(line => line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate)
-            .GroupBy(line => new { line.JournalEntryId, line.JournalEntry.PostingDate, line.JournalEntry.ReversalOfJournalEntryId })
+            .GroupBy(line => new
+            {
+                line.JournalEntryId,
+                line.JournalEntry.PostingDate,
+                line.JournalEntry.ReversalOfJournalEntryId,
+                line.JournalEntry.TotalDebit,
+                line.JournalEntry.TotalCredit
+            })
             .Select(group => new
             {
                 IsOpening = false,
@@ -118,7 +127,9 @@ public sealed class BankingFeedService(
                 Date = (DateOnly?)group.Key.PostingDate,
                 ReversalOf = group.Key.ReversalOfJournalEntryId,
                 Debit = group.Sum(line => line.Debit),
-                Credit = group.Sum(line => line.Credit)
+                Credit = group.Sum(line => line.Credit),
+                JournalDebit = group.Key.TotalDebit,
+                JournalCredit = group.Key.TotalCredit
             });
 
         // A single SQL snapshot keeps the opening balances, scoped-account validation
@@ -128,7 +139,8 @@ public sealed class BankingFeedService(
         EnsureCashAccountsFound(openingRows.Length, selected.Length);
 
         var journalMovements = evidence.Where(row => !row.IsOpening)
-            .Select(row => new LedgerCashJournalMovement(row.Id, row.Date!.Value, row.ReversalOf, row.Debit, row.Credit))
+            .Select(row => new LedgerCashJournalMovement(row.Id, row.Date!.Value, row.ReversalOf,
+                row.Debit, row.Credit, row.JournalDebit, row.JournalCredit))
             .OrderBy(row => row.PostingDate).ThenBy(row => row.JournalEntryId).ToArray();
         var openingBalance = openingRows.Sum(row => row.Debit);
         return new LedgerCashEvidence(

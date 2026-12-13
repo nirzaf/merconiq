@@ -145,6 +145,9 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
             Line(till.Id, 75m, 0m), Line(accounts["1000"], 0m, 75m));
         await PostAsync(tenantId, companyId, day, "Equipment financed without cash", "CF-ASSET",
             Line(equipment.Id, 300m, 0m), Line(borrowing.Id, 0m, 300m));
+        await PostAsync(tenantId, companyId, day, "Cash equipment purchase and debt proceeds in one journal", "CF-MIXED",
+            Line(equipment.Id, 40m, 0m), Line(accounts["1000"], 0m, 40m),
+            Line(till.Id, 40m, 0m), Line(borrowing.Id, 0m, 40m));
 
         await using var context = _fixture.CreateContext(tenantId);
         var service = new BankingFeedService(context, NullLogger<BankingFeedService>.Instance);
@@ -167,7 +170,10 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
             [till.Id, accounts["1000"], till.Id]);
         detailed.Reconciliation.Should().BeEquivalentTo(report);
         detailed.JournalMovements.Select(entry => (entry.CashDebit, entry.CashCredit)).Should()
-            .Equal((120m, 0m), (1000m, 0m), (75m, 75m));
+            .Equal((120m, 0m), (1000m, 0m), (75m, 75m), (40m, 40m));
+        detailed.JournalMovements.Where(entry => entry.NetMovement == 0m)
+            .Select(entry => (entry.CashDebit, entry.JournalDebit, entry.IsEntirelyWithinCashScope))
+            .Should().Equal((75m, 75m, true), (40m, 80m, false));
         detailed.JournalMovements.Should().OnlyContain(entry => entry.PostingDate == day && entry.ReversalOfJournalEntryId == null);
 
         var otherCompany = await CreateCompanyAsync(tenantId, "CASH-OTHER");
@@ -226,8 +232,8 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
         var detailed = await service.ReadLedgerCashEvidenceAsync(companyId, saleDate, reversalDate, [cashAccount]);
         detailed.Reconciliation.Should().BeEquivalentTo(combined);
         detailed.JournalMovements.Should().Equal(
-            new LedgerCashJournalMovement(posted.JournalEntryId, saleDate, null, 120m, 0m),
-            new LedgerCashJournalMovement(reversal.JournalEntryId, reversalDate, posted.JournalEntryId, 0m, 120m));
+            new LedgerCashJournalMovement(posted.JournalEntryId, saleDate, null, 120m, 0m, 120m, 120m),
+            new LedgerCashJournalMovement(reversal.JournalEntryId, reversalDate, posted.JournalEntryId, 0m, 120m, 120m, 120m));
     }
 
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);

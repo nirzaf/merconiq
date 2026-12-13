@@ -114,9 +114,16 @@ public sealed record LedgerCashJournalMovement(
     DateOnly PostingDate,
     int? ReversalOfJournalEntryId,
     decimal CashDebit,
-    decimal CashCredit)
+    decimal CashCredit,
+    decimal JournalDebit,
+    decimal JournalCredit)
 {
     public decimal NetMovement => CashDebit - CashCredit;
+
+    // A zero cash net can still hide offsetting cash and noncash legs on a compound journal.
+    // Only compare against the immutable posted header totals, never description or account names.
+    public bool IsEntirelyWithinCashScope =>
+        CashDebit > 0m && CashDebit == CashCredit && CashDebit == JournalDebit && CashCredit == JournalCredit;
 }
 
 /// <summary>One ledger snapshot with balances and the in-period entries that explain them.</summary>
