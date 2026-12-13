@@ -60,20 +60,12 @@ public sealed class BankingFeedService(
         IReadOnlyCollection<int> accountIds,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(accountIds);
-        if (companyId <= 0 || fromDate > toDate)
-            throw new FinancePostingValidationException("A valid company and ordered reconciliation dates are required.");
-
-        var selected = accountIds.Distinct().Order().ToArray();
-        if (selected.Length == 0 || selected.Any(id => id <= 0))
-            throw new FinancePostingValidationException("Select at least one valid cash account.");
+        var selected = ValidateCashScope(companyId, fromDate, toDate, accountIds);
 
         // One statement: account ownership and both balances are read from the same PostgreSQL snapshot.
         // Historical reports may explicitly include an inactive account; guessing from names or using
         // today's role mappings would silently redefine the historical scope.
-        var balances = await context.ChartOfAccounts.AsNoTracking()
-            .Where(account => account.CompanyId == companyId && selected.Contains(account.Id)
-                && !account.IsGroupAccount && account.AccountClass == AccountClass.Asset)
+        var balances = await SelectedAssetAccounts(companyId, selected)
             .Select(account => new
             {
                 Opening = context.JournalLines
@@ -87,11 +79,86 @@ public sealed class BankingFeedService(
             })
             .ToListAsync(cancellationToken);
 
-        if (balances.Count != selected.Length)
-            throw new FinancePostingValidationException("All selected cash accounts must be company asset ledger accounts.");
+        EnsureCashAccountsFound(balances.Count, selected.Length);
 
         return new LedgerCashReconciliation(companyId, fromDate, toDate, selected,
             balances.Sum(balance => balance.Opening), balances.Sum(balance => balance.Closing));
+    }
+
+    public async Task<LedgerCashEvidence> ReadLedgerCashEvidenceAsync(
+        int companyId,
+        DateOnly fromDate,
+        DateOnly toDate,
+        IReadOnlyCollection<int> accountIds,
+        CancellationToken cancellationToken = default)
+    {
+        var selected = ValidateCashScope(companyId, fromDate, toDate, accountIds);
+        var accounts = SelectedAssetAccounts(companyId, selected);
+        var lines = context.JournalLines.AsNoTracking()
+            .Where(line => line.CompanyId == companyId && line.JournalEntry.CompanyId == companyId
+                && accounts.Any(account => account.Id == line.ChartOfAccountId));
+
+        var opening = accounts.Select(account => new
+        {
+            IsOpening = true,
+            Id = account.Id,
+            Date = (DateOnly?)null,
+            ReversalOf = (int?)null,
+            Debit = lines.Where(line => line.ChartOfAccountId == account.Id && line.JournalEntry.PostingDate < fromDate)
+                .Sum(line => (decimal?)(line.Debit - line.Credit)) ?? 0m,
+            Credit = 0m
+        });
+        var movements = lines
+            .Where(line => line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate)
+            .GroupBy(line => new { line.JournalEntryId, line.JournalEntry.PostingDate, line.JournalEntry.ReversalOfJournalEntryId })
+            .Select(group => new
+            {
+                IsOpening = false,
+                Id = group.Key.JournalEntryId,
+                Date = (DateOnly?)group.Key.PostingDate,
+                ReversalOf = group.Key.ReversalOfJournalEntryId,
+                Debit = group.Sum(line => line.Debit),
+                Credit = group.Sum(line => line.Credit)
+            });
+
+        // A single SQL snapshot keeps the opening balances, scoped-account validation
+        // and the journal detail consistent even while another transaction posts.
+        var evidence = await opening.Concat(movements).ToListAsync(cancellationToken);
+        var openingRows = evidence.Where(row => row.IsOpening).ToArray();
+        EnsureCashAccountsFound(openingRows.Length, selected.Length);
+
+        var journalMovements = evidence.Where(row => !row.IsOpening)
+            .Select(row => new LedgerCashJournalMovement(row.Id, row.Date!.Value, row.ReversalOf, row.Debit, row.Credit))
+            .OrderBy(row => row.PostingDate).ThenBy(row => row.JournalEntryId).ToArray();
+        var openingBalance = openingRows.Sum(row => row.Debit);
+        return new LedgerCashEvidence(
+            new LedgerCashReconciliation(companyId, fromDate, toDate, selected, openingBalance,
+                openingBalance + journalMovements.Sum(row => row.NetMovement)),
+            journalMovements);
+    }
+
+    private static int[] ValidateCashScope(
+        int companyId, DateOnly fromDate, DateOnly toDate, IReadOnlyCollection<int> accountIds)
+    {
+        ArgumentNullException.ThrowIfNull(accountIds);
+        if (companyId <= 0 || fromDate > toDate)
+            throw new FinancePostingValidationException("A valid company and ordered reconciliation dates are required.");
+
+        var selected = accountIds.Distinct().Order().ToArray();
+        if (selected.Length == 0 || selected.Any(id => id <= 0))
+            throw new FinancePostingValidationException("Select at least one valid cash account.");
+        return selected;
+    }
+
+    private IQueryable<ChartOfAccount> SelectedAssetAccounts(int companyId, int[] selected) =>
+        context.ChartOfAccounts.AsNoTracking()
+            .Where(account => account.CompanyId == companyId && selected.Contains(account.Id)
+                && !account.IsGroupAccount && account.AccountClass == AccountClass.Asset);
+
+    private static void EnsureCashAccountsFound(int actual, int requested)
+    {
+        if (actual != requested)
+            throw new FinancePostingValidationException("All selected cash accounts must be company asset ledger accounts.");
     }
 
     public async Task<CashFlowStatementReport> GenerateCashFlowStatementAsync(

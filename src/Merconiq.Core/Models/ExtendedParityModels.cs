@@ -108,6 +108,22 @@ public sealed record LedgerCashReconciliation(
     public decimal NetMovement => ClosingBalance - OpeningBalance;
 }
 
+/// <summary>Posted cash legs for one journal before any cash-flow classification.</summary>
+public sealed record LedgerCashJournalMovement(
+    int JournalEntryId,
+    DateOnly PostingDate,
+    int? ReversalOfJournalEntryId,
+    decimal CashDebit,
+    decimal CashCredit)
+{
+    public decimal NetMovement => CashDebit - CashCredit;
+}
+
+/// <summary>One ledger snapshot with balances and the in-period entries that explain them.</summary>
+public sealed record LedgerCashEvidence(
+    LedgerCashReconciliation Reconciliation,
+    IReadOnlyList<LedgerCashJournalMovement> JournalMovements);
+
 public sealed record CashFlowStatementReport(
     int CompanyId,
     DateOnly FromDate,

@@ -163,6 +163,13 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
         later.OpeningBalance.Should().Be(1620m);
         later.ClosingBalance.Should().Be(1640m);
 
+        var detailed = await service.ReadLedgerCashEvidenceAsync(companyId, day, day,
+            [till.Id, accounts["1000"], till.Id]);
+        detailed.Reconciliation.Should().BeEquivalentTo(report);
+        detailed.JournalMovements.Select(entry => (entry.CashDebit, entry.CashCredit)).Should()
+            .Equal((120m, 0m), (1000m, 0m), (75m, 75m));
+        detailed.JournalMovements.Should().OnlyContain(entry => entry.PostingDate == day && entry.ReversalOfJournalEntryId == null);
+
         var otherCompany = await CreateCompanyAsync(tenantId, "CASH-OTHER");
         var otherAccounts = await CreateChartAsync(tenantId, otherCompany);
         var foreignCompany = () => service.ReconcileLedgerCashAsync(companyId, day, day,
@@ -175,6 +182,11 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
         var foreignService = new BankingFeedService(foreignContext, NullLogger<BankingFeedService>.Instance);
         var foreignTenant = () => foreignService.ReconcileLedgerCashAsync(companyId, day, day, [till.Id]);
         await foreignTenant.Should().ThrowAsync<FinancePostingValidationException>();
+        var foreignEvidence = () => foreignService.ReadLedgerCashEvidenceAsync(companyId, day, day, [till.Id]);
+        await foreignEvidence.Should().ThrowAsync<FinancePostingValidationException>();
+        var invalidEmptyWindow = () => service.ReadLedgerCashEvidenceAsync(companyId, day.AddDays(2), day.AddDays(2),
+            [accounts["1000"], otherAccounts["1000"]]);
+        await invalidEmptyWindow.Should().ThrowAsync<FinancePostingValidationException>();
     }
 
     [PostgreSqlFact]
@@ -210,6 +222,12 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
             .Should().Be((120m, -120m, 0m));
         (combined.OpeningBalance, combined.NetMovement, combined.ClosingBalance)
             .Should().Be((0m, 0m, 0m));
+
+        var detailed = await service.ReadLedgerCashEvidenceAsync(companyId, saleDate, reversalDate, [cashAccount]);
+        detailed.Reconciliation.Should().BeEquivalentTo(combined);
+        detailed.JournalMovements.Should().Equal(
+            new LedgerCashJournalMovement(posted.JournalEntryId, saleDate, null, 120m, 0m),
+            new LedgerCashJournalMovement(reversal.JournalEntryId, reversalDate, posted.JournalEntryId, 0m, 120m));
     }
 
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);

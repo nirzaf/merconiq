@@ -37,6 +37,9 @@ public interface IBankingFeedService
     Task<LedgerCashReconciliation> ReconcileLedgerCashAsync(
         int companyId, DateOnly fromDate, DateOnly toDate, IReadOnlyCollection<int> accountIds,
         CancellationToken cancellationToken = default);
+    Task<LedgerCashEvidence> ReadLedgerCashEvidenceAsync(
+        int companyId, DateOnly fromDate, DateOnly toDate, IReadOnlyCollection<int> accountIds,
+        CancellationToken cancellationToken = default);
     Task<CashFlowStatementReport> GenerateCashFlowStatementAsync(int companyId, DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default);
 }
 
