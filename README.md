@@ -272,7 +272,7 @@ cp .env.example .env    # set DB_PASSWORD, JWT_SECRET, and one-shot bootstrap se
 ./scripts/deploy.sh --build --migrate
 ```
 
-The production deployment script applies committed EF migrations through a one-shot SDK migrator before starting the runtime container. The web process does not run migrations on production startup. The CI pipeline (`.github/workflows/ci.yml`) builds, tests, and pushes a Docker image to GitHub Container Registry on every push to `master`.
+The production deployment script applies committed EF migrations through a one-shot SDK migrator before starting the runtime container. The web process does not run migrations on production startup. The CI and Security workflows validate the exact commit before the Docker workflow publishes its image to GitHub Container Registry.
 
 ## CI/CD
 
@@ -290,6 +290,8 @@ Every push and pull request to `master` runs an automated pipeline, and tagged r
 | **Dependabot** | [`.github/dependabot.yml`](.github/dependabot.yml) | Weekly (Mon) | Opens grouped PRs for NuGet, GitHub Actions, and Docker base-image updates. |
 
 ### Release flow
+
+Each validated `master` push whose Docker publication completes gets an automated GitHub prerelease named `build-<full-commit>`. The notes record the source SHA and multi-architecture image digest; `commit-history.md` includes all commits reachable from that SHA, including merges. A failed or superseded build does not create a prerelease. This path does not deploy, mark the release as latest, or replace the manual stable semver process below.
 
 1. Bump versions as needed and merge to `master`. The CI and Docker workflows run.
 2. When ready to release, create and push a semver tag:

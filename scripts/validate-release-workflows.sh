@@ -92,4 +92,26 @@ if (
   fail 'ambiguous branch/tag ref was accepted'
 fi
 
+# Notes must include the root, a side-branch commit, and the merge itself.
+git -C "$TEST_DIR/source" switch -c notes-side >/dev/null
+git -C "$TEST_DIR/source" commit --allow-empty -m 'side subject with @mention and `markup`' >/dev/null
+git -C "$TEST_DIR/source" switch master >/dev/null
+git -C "$TEST_DIR/source" merge --no-ff notes-side -m 'merge notes fixture' >/dev/null
+(
+  cd "$TEST_DIR/source"
+  sha="$(git rev-parse HEAD)"
+  digest="sha256:$(printf '%064d' 1)"
+  python3 "$ROOT_DIR/scripts/write-master-release-notes.py" --sha "$sha" --digest "$digest" --output "$TEST_DIR/notes"
+  grep -Fq "Commit history (3 commits)" "$TEST_DIR/notes/release-notes.md"
+  grep -Fq "ghcr.io/nirzaf/merconiq@$digest" "$TEST_DIR/notes/release-notes.md"
+  grep -Fq 'merge notes fixture' "$TEST_DIR/notes/commit-history.md"
+  grep -Fq 'side subject' "$TEST_DIR/notes/commit-history.md"
+  grep -Fq 'candidate' "$TEST_DIR/notes/commit-history.md"
+  if python3 "$ROOT_DIR/scripts/write-master-release-notes.py" --sha "$sha" --digest invalid --output "$TEST_DIR/notes" >/dev/null 2>&1; then
+    fail 'release notes accepted an invalid image digest'
+  fi
+)
+grep -Fq 'needs: build-and-push' "$DOCKER_WORKFLOW" || fail 'master release does not require Docker success'
+grep -Fq -- '--prerelease --latest=false' "$DOCKER_WORKFLOW" || fail 'master release can change stable latest'
+
 echo 'release workflow harness passed: structure, concurrency isolation, valid refs, malformed refs, stale SHAs, and release kind checks'

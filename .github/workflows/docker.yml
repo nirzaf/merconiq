@@ -32,6 +32,9 @@ concurrency:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    outputs:
+      candidate_sha: ${{ steps.candidate.outputs.candidate_sha }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout workflow revision
         uses: actions/checkout@v7
@@ -142,3 +145,53 @@ jobs:
             echo "Tags:"
             printf '%s\n' '${{ steps.meta.outputs.json }}' | jq -r '.tags[] | "- " + .'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  master-release:
+    name: Publish master prerelease
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout verified source and full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.build-and-push.outputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare notes and create prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.build-and-push.outputs.candidate_sha }}
+          IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]
+          tag="build-$RELEASE_SHA"
+          out="$(mktemp -d)"
+          python3 scripts/write-master-release-notes.py --sha "$RELEASE_SHA" --digest "$IMAGE_DIGEST" --output "$out"
+
+          check_tag() {
+            local actual
+            actual="$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)"
+            [[ -z "$actual" || "$actual" == "$RELEASE_SHA" ]] || {
+              echo "Build tag points to a different commit: $tag" >&2
+              return 1
+            }
+          }
+          check_tag
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,body,assets,url > "$out/existing.json" 2> "$out/view.err"; then
+            jq -e --arg digest "$IMAGE_DIGEST" '.isPrerelease and (.isDraft | not) and (.body | contains($digest)) and any(.assets[]; .name == "commit-history.md")' "$out/existing.json" >/dev/null
+            [[ "$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)" == "$RELEASE_SHA" ]]
+            jq -r .url "$out/existing.json" >> "$GITHUB_STEP_SUMMARY"
+          elif grep -Fxq 'release not found' "$out/view.err"; then
+            gh release create "$tag" "$out/commit-history.md" --repo "$GITHUB_REPOSITORY" \
+              --target "$RELEASE_SHA" --title "Merconiq master build ${RELEASE_SHA:0:12}" \
+              --notes-file "$out/release-notes.md" --prerelease --latest=false >> "$GITHUB_STEP_SUMMARY"
+            [[ "$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)" == "$RELEASE_SHA" ]]
+          else
+            cat "$out/view.err" >&2
+            exit 1
+          fi
