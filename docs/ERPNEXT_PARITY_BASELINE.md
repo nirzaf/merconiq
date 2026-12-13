@@ -1,0 +1,47 @@
+# ERPNext parity baseline
+
+This is the source inventory for the comprehensive parity goal. It does not certify compatibility or completeness. The [previous v16.0.0 capability statement](ERPNEXT_PARITY.md) is historical implementation evidence, not an exclusion list for this goal.
+
+## Pinned sources
+
+| Source | Reference | DocType definition paths | Report definition paths |
+| --- | --- | ---: | ---: |
+| ERPNext | [v16.63.0](https://github.com/frappe/erpnext/tree/316a03a7b660b672b40f23c75c920128a924669e) | 535 | 194 |
+| Frappe Framework | [v16.65.0](https://github.com/frappe/frappe/tree/314dec450f578db4f4cd1987b152563648b32010) | 333 | 9 |
+| Frappe HR | [v16.60.3](https://github.com/frappe/hrms/tree/5853ecbd9564134305cd8ea47323f2c273f4840a) | 161 | 25 |
+| Frappe CRM | [v16.8.0](https://github.com/frappe/crm/tree/b625726a5a02a1610c8e4d79ddc907a5a7220638) | 55 | 0 |
+| Frappe Helpdesk | [v16.3.0](https://github.com/frappe/helpdesk/tree/937f42f453c59e0ab4267360a50b687f6d5b3f45) | 36 | 5 |
+| Frappe Webshop | [version-16 source snapshot](https://github.com/frappe/webshop/tree/5d14c61f4a771587ebdc0b6a1fec2c8921cf60bf) (no upstream tagged release found) | 9 | 0 |
+
+Counts come from complete recursive trees at the linked commits. For each DocType or report, count only direct definitions matching `doctype/<name>/<name>.json` or `report/<name>/<name>.json`. Zero means no path matched the convention, not absence of equivalent functions. These counts are not feature counts or denominators. Verify dependency compatibility and license separately before reproducing behavior; do not copy incompatible implementation code.
+
+## Evidence rules
+
+Record one row per independently observable capability with an upstream reference, dependencies, Merconiq entry points and status. Use **Unassessed**, **Missing**, **Partial**, **Implemented (unverified)** and **Verified**. A verified row links to passing exact-candidate acceptance evidence, including browser and real PostgreSQL workflows where applicable, with tenant isolation, audit, reconciliation, security, deployment compatibility and performance checked where relevant. Entries with ambiguous requirements or missing fixtures remain unverified. Pin effective dates and authoritative sources separately for each jurisdiction.
+
+## First capability to qualify
+
+| Capability | Comparator | Current Merconiq status | Executable acceptance contract |
+| --- | --- | --- | --- |
+| FIN-CF-001: general-ledger cash-flow statement | [ERPNext cash flow](https://github.com/frappe/erpnext/tree/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/report/cash_flow) | **Partial**: `BankingFeedService.GenerateCashFlowStatementAsync` estimates from payments and asset acquisitions, fixes financing at zero, and reports operating cash as net income. | Post borrowing, internal cash transfers and a noncash financed asset into a synthetic PostgreSQL ledger. Verify financing movement once, exclude internal transfers and noncash acquisitions, reconcile opening plus cash movements to closing, and verify dated boundaries, reversals and cross-company/tenant exclusion. Qualify the authorized report workflow in the browser before marking verified. |
+
+## Coverage still to map
+
+- Core: Accounting, Inventory, Purchasing, Sales, CRM, Manufacturing/MRP, POS, Assets, Projects, Quality, Support, HR, Payroll, Subscriptions, E-commerce and regional statutory features.
+- Framework: metadata-driven forms and documents, fields and apps, roles and permissions, workflows, report builders, print designers, automation, notifications, dashboards, localization and extension SDK.
+- Companion apps: map HR, CRM, Helpdesk and Webshop independently of overlapping ERPNext screens. Trace cross-app workflows and identity and permissions boundaries.
+
+Merconiq implements equivalent behavior independently on .NET 11/C# 15, Blazor/MudBlazor and PostgreSQL, with MIT licensing and the modular monolith retained.
+
+## Cash-flow acceptance breakdown
+
+Source baseline: [cash-flow behavior and its tests](https://github.com/frappe/erpnext/tree/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/report/cash_flow), [account type definitions](https://github.com/frappe/erpnext/blob/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/doctype/account/account.json), and [posted general ledger](https://github.com/frappe/erpnext/tree/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/report/general_ledger). The rows below refine FIN-CF-001; they do not replace the wider upstream inventory.
+
+| Acceptance ID | Behavior to demonstrate | Evidence bar |
+| --- | --- | --- |
+| FIN-CF-001A | Start with 500 in opening cash. Post a 120 cash sale, 1,000 borrowing proceeds, a 75 internal bank-to-cash transfer and a 300 noncash asset purchase financed by debt. | On real PostgreSQL, report operating 120, investing 0, financing 1,000, net cash change 1,120 and closing cash 1,620. Accrual net income is computed independently from the P&L, not assumed to equal operating cash. |
+| FIN-CF-001B | Reconcile dated movements using authorized company cash-equivalent mappings and immutable ledger postings. | A loan posted in one month and reversed the next appears on each posting date with opposite sign; January closes into February. Unrelated companies and tenants contribute nothing. Internal cash-equivalent movements never inflate classified totals. |
+| FIN-CF-001C | Make classifications explicit and auditable. | Ordinary trade payables are not debt. Mixed or unmapped movements are not silently assigned to operating or financing. Historical results retain their effective account classification, and an unresolved amount cannot be presented as fully classified. |
+| FIN-CF-001D | Deliver the authorized report workflow with the agreed upstream reporting options. | Independently verify browser access, source and date filters, report reconciliation and required permissions against real PostgreSQL. Track indirect-method adjustments, comparative periods, dimensions and report templates separately until each has passing evidence. |
+
+The first synthetic PostgreSQL trial used the existing posting service and confirmed the current report returned zero for operating, financing and net cash movement despite the journal activity. This is a confirmed gap, not passing parity evidence. The draft trial does not yet verify opening and closing balances or the browser workflow.

@@ -1,5 +1,7 @@
 # ERPNext capability parity statement
 
+> This is the historical v16.0.0 assessment. See the [current parity baseline](ERPNEXT_PARITY_BASELINE.md) for the expanded scope and pinned sources.
+
 **Functional comparator:** [ERPNext v16.0.0](https://github.com/frappe/erpnext/releases/tag/v16.0.0)
 on [Frappe Framework v16.0.0](https://github.com/frappe/frappe/releases/tag/v16.0.0).
 [Frappe HR v16.0.0](https://github.com/frappe/hrms/releases/tag/v16.0.0) is a separate HR/payroll
