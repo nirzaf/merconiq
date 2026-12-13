@@ -1,8 +1,11 @@
 # ERPNext capability parity statement
 
-**Comparator:** ERPNext v16 release family (per the 2026-10-11 review; pin the exact upstream
-tag before quoting any percentage). Frappe HR is a separate application and is not part of the
-core ERPNext distribution. This statement classifies Merconiq's current capabilities honestly:
+**Functional comparator:** [ERPNext v16.0.0](https://github.com/frappe/erpnext/releases/tag/v16.0.0)
+on [Frappe Framework v16.0.0](https://github.com/frappe/frappe/releases/tag/v16.0.0).
+[Frappe HR v16.0.0](https://github.com/frappe/hrms/releases/tag/v16.0.0) is a separate HR/payroll
+reference, not part of core ERPNext. Other companion apps are unpinned and are not included in
+any coverage claim. There is no claim of Frappe compatibility, certification, or numerical parity.
+This statement classifies Merconiq's current capabilities:
 **Supported** (implemented with executable PostgreSQL evidence), **Partial** (real code,
 declared gaps), **Planned** (backlog issue exists, no complete implementation), **Explicitly
 excluded** (decided out of scope).
@@ -25,14 +28,14 @@ suites that prove them. See `docs/ACCEPTANCE_SCENARIOS.md` for the scenario fixt
 | Payment / banking | **Supported** | Pay/receive with allocations, party-level advances (which reduce open balances and cap allocations), and internal transfers between posting accounts; bank-statement reconciliation with reviewed one-to-one matching and an adjusted-balance report — `BankReconciliationPostgreSqlTests`, `PaymentAdvancesTransfersPostgreSqlTests`. |
 | Purchase returns / credit notes | **Supported** | Supplier credit notes bounded by accepted-minus-returned, stock issued back, Dr AP / Cr Inventory; invoice-matched receipt lines rejected — `CreditNotesAndStatementsPostgreSqlTests`. |
 | Sales returns / credit notes | **Supported** | Sales credit notes bounded by delivered-minus-returned with restock dispositions, Dr Sales / Cr AR plus COGS reversal — `CreditNotesAndStatementsPostgreSqlTests`. |
-| Price lists, pricing rules, taxes on documents | **Supported** | Multi-currency buying/selling price lists, volume break tiers, promotional pricing rules (`PricingLandedCostRequisitionsPostgreSqlTests`), tax-rule configuration, country statutory tax packs (SA ZATCA e-invoicing Phase 2 SHA-256 tamper-evident payload hash, AE, GB), and periodic tax return summaries — `TaxRulesPostgreSqlIntegrationTests`, `AdvancedFinanceAndPortalsPostgreSqlTests` (#353). |
+| Price lists, pricing rules, taxes on documents | **Partial** | Pricing and tax-rule tests exist. The statutory export and summaries still estimate from profile defaults, not immutable posted tax evidence. No country-pack or ZATCA Phase 2 certification is established. |
 | Landed cost & purchase requisitions | **Supported** | Landed Cost Vouchers apportioning freight/import charges into inventory valuation and posting GL capitalization journals, internal material requests (purchase requisitions) with approval lifecycles, and supplier quotation price comparison matrices — `PricingLandedCostRequisitionsPostgreSqlTests`. |
 | Serial number tracking & warranty | **Supported** | Discrete serial number registration with warranty expiry tracking, duplicate in-stock serial rejection, delivery note allocation, customer assignment, and lifecycle history audit trail — `ExtendedErpNextParityPostgreSqlTests`. |
 | FIFO inventory valuation | **Supported** | First-In, First-Out (FIFO) valuation layer queues recording inward batches, sequential consumption layer deduction, and exact layer unit cost rollup alongside moving-average costing — `ExtendedErpNextParityPostgreSqlTests`. |
 | Automated reorder engine | **Supported** | Configurable min/max reorder levels and quantities per item/warehouse location, automated evaluation against current stock in hand, and automatic generation of draft purchase requisitions — `ExtendedErpNextParityPostgreSqlTests`. |
 | Shop floor control & Job cards | **Supported** | Workstations with hourly machine rates and shift capacities, routing operations with standard durations and cost rates, job card dispatch, technician time tracking, and automated job costing — `ExtendedErpNextParityPostgreSqlTests`. |
-| Electronic bank feeds & Cash flow | **Supported** | Parsing and persisting multi-format electronic bank statements (CAMT.053, MT940, OFX), statement closing balance tracking, and automated Direct/Indirect Cash Flow statement rollups spanning operating, investing, and financing flows — `ExtendedErpNextParityPostgreSqlTests`. |
-| Subcontracting, commissions & dunning | **Supported** | Subcontracting production orders with supplied raw-material component tracking and finished-goods service rates; tiered sales partner commissions accrued on posted invoices; multi-stage overdue dunning notices with late fee and interest calculation — `ExtendedErpNextParityPostgreSqlTests`. |
+| Electronic bank feeds & Cash flow | **Partial** | Existing tests exercise supplied statement rows and component arithmetic, not raw CAMT.053, MT940 or OFX parsing or reconciliation to posted journal cash. Financing is not implemented in the rollup. |
+| Subcontracting, commissions & dunning | **Partial** | Service-level operations have PostgreSQL tests. Full operator entry points, replay protection and authorization qualification are not established. |
 | Quotations, credit control | **Supported** | Quotations with validity windows convert boundedly and idempotently into sales orders (`AgingAndQuotationPostgreSqlTests`); customer credit limits block over-limit invoices unless a reviewer with Approve overrides with a recorded reason, and exposure nets allocations and credit notes — credit-limit cases in `SalesOrderToCashPostgreSqlTests`, and `CustomerCreditRulesTests`. |
 | CRM & Portals | **Supported** | Leads (qualify, disqualify, convert), opportunities (stages, win against an existing customer, lose with reason), exactly-one-target activities, and pipeline totals (`CrmPipelinePostgreSqlTests`); customer portal and supplier collaboration portal with strict boundary enforcement, PO acknowledgments, and draft invoice submissions — `AdvancedFinanceAndPortalsPostgreSqlTests` (#310, #311). |
 | Assets / depreciation, expenses | **Supported** | Asset register, capitalization against a chosen payment account, monthly straight-line depreciation with replay-safe runs, disposal with exact gain or loss, and expense claims with approval and payment — `FixedAssetPostgreSqlTests`, `ExpenseClaimPostgreSqlTests`. |
@@ -43,8 +46,8 @@ suites that prove them. See `docs/ACCEPTANCE_SCENARIOS.md` for the scenario fixt
 | Budgets & Cost Centers | **Supported** | Fiscal year and monthly account-level budgets by cost center, soft warning thresholds, hard block limits preventing GL overspending, and audit trail of budget revisions — `ParityCompletionPostgreSqlTests` (#351). |
 | Financial statements beyond trial balance | **Supported** | Profit & loss and balance sheet are ledger-backed, balance-checked, and show group rollups at any depth — `FinanceStatementRollupsPostgreSqlTests`, `StatementRollupCalculatorTests`; receivables and payables aging — `AgingAndQuotationPostgreSqlTests`. |
 | Integrations / webhooks | **Supported** | Versioned REST API, webhook subscriptions with HMAC-SHA256 signature verification, lease-based retry backoff, dead-letter quarantine, and operator re-drive — `WebhookDeliveryLeasesPostgreSqlIntegrationTests`, `ParityCompletionPostgreSqlTests` (#355). |
-| ERPNext extensibility (DocTypes, custom fields, report builder) | **Explicitly excluded** | Business-capability parity only; no Frappe platform compatibility by owner decision (review §11). |
-| Website / e-commerce, subscriptions, helpdesk | **Explicitly excluded** | Not selected for scope. |
+| ERPNext extensibility (DocTypes, custom fields, report builder) | **Planned** | The implementation contract adds bounded Merconiq-native metadata, workflows and reports. Frappe runtime and plugin compatibility remain excluded. |
+| Website / e-commerce, subscriptions, helpdesk | **Partial** | Ticket and SLA workflows have service evidence. Storefront and subscription extensions are planned; no production commerce or provider qualification is claimed. |
 
 ## Rules for changing a row
 

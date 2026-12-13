@@ -60,9 +60,10 @@ public sealed class CommercialLifecycleService(
             throw new FinancePostingValidationException("CompanyId and SalesInvoiceId are required.");
         if (string.IsNullOrWhiteSpace(request.PartnerName))
             throw new FinancePostingValidationException("PartnerName is required.");
+        if (request.CommissionPercentage is < 0m or > 100m)
+            throw new FinancePostingValidationException("CommissionPercentage must be between 0 and 100.");
 
-        var invoice = await context.SalesInvoices.FindAsync([request.SalesInvoiceId], cancellationToken)
-            ?? throw new FinancePostingValidationException("SalesInvoice not found.");
+        var invoice = await LoadPostedInvoiceAsync(request.CompanyId, request.SalesInvoiceId, cancellationToken);
 
         var commissionAmount = Math.Round(invoice.TotalValue * (request.CommissionPercentage / 100m), 4);
 
@@ -92,11 +93,14 @@ public sealed class CommercialLifecycleService(
         if (request.CompanyId <= 0 || request.SalesInvoiceId <= 0)
             throw new FinancePostingValidationException("CompanyId and SalesInvoiceId are required.");
 
-        var invoice = await context.SalesInvoices.FindAsync([request.SalesInvoiceId], cancellationToken)
-            ?? throw new FinancePostingValidationException("SalesInvoice not found.");
+        if (!Enum.IsDefined(request.Level) || request.LateFee < 0m || request.Interest < 0m)
+            throw new FinancePostingValidationException("A valid dunning level and nonnegative fees and interest are required.");
+
+        var invoice = await LoadPostedInvoiceAsync(request.CompanyId, request.SalesInvoiceId, cancellationToken);
 
         var paid = await context.PaymentAllocations
-            .Where(a => a.SalesInvoiceId == request.SalesInvoiceId)
+            .Where(a => a.TenantId == context.CurrentTenantId && a.CompanyId == invoice.CompanyId
+                && a.SalesInvoiceId == invoice.Id)
             .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
 
         var openAmount = invoice.TotalValue - paid;
@@ -121,5 +125,16 @@ public sealed class CommercialLifecycleService(
         await context.SaveChangesAsAsync(actor, cancellationToken);
         logger.LogInformation("Issued DunningNotice level {Level} for Invoice {InvoiceId}", request.Level, invoice.Id);
         return notice;
+    }
+
+    private async Task<SalesInvoice> LoadPostedInvoiceAsync(
+        int companyId, int invoiceId, CancellationToken cancellationToken)
+    {
+        var tenantId = context.CurrentTenantId;
+        return await context.SalesInvoices.AsNoTracking()
+            .SingleOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId
+                && i.TenantId == tenantId && i.PostedAtUtc != default
+                && i.Customer.CompanyId == companyId && i.Customer.TenantId == tenantId, cancellationToken)
+            ?? throw new FinancePostingValidationException("SalesInvoice not found.");
     }
 }

@@ -426,4 +426,9 @@ public sealed class ExtendedErpNextParityPostgreSqlTests
         dunning.InterestAmount.Should().Be(50m);
         dunning.Level.Should().Be(DunningLevel.FirstReminder);
     }
+
+    [PostgreSqlFact]
+    public Task Commission_and_dunning_require_posted_invoice_company_and_tenant_ownership()
+        => CommercialInvoiceScopeTests.VerifyAsync(tenantId => _fixture.CreateContext(tenantId));
+
 }

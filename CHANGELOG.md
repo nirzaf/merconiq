@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Commission accruals and dunning notices require a posted invoice for the selected tenant, company, and customer. Dunning calculations count only payment allocations in that scope. Invalid percentages, levels, and negative charges are rejected. No database migration or public API changes are required.
 - The Docker build stages use the SDK pinned by `global.json` (10.0.300).
 
 ### Changed

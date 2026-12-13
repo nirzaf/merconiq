@@ -36,6 +36,8 @@ Segregation-of-duties rules (for example, prohibiting the same person from prepa
 | Background forecast maintenance | A privileged system task enumerates configured tenant IDs and creates a fresh scope for each tenant. It does not impersonate a user. Its tenant-wide cache key is distinct from every company-scoped request key. | Any future company-owned background work must enumerate an explicit company scope and use company-specific keys. |
 | User and role administration | Tenant `Admin` only. Company memberships are managed through target-company `Administer` checks. | A dedicated membership-management UI is not yet provided; API/administrative tooling is currently required. |
 
+Commission accrual and dunning are currently service-level operations. Both require a posted invoice in the requested tenant and company and validate that the selected customer owns it. Dunning subtracts only payment allocations in that same scope. These guards are not a grant of operator access; public endpoint permissions and replay qualification remain open.
+
 All API reads, writes, imports and exports must retain the same resource check as the screen. A hidden button is not authorization. This repo does not currently expose attachment/document download endpoints; add resource checks before introducing them. System tasks may use tenant-wide privilege only where the operation is intentionally tenant-scoped and documented above.
 
 ## Verification status
