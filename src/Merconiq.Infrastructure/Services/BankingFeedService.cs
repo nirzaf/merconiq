@@ -192,7 +192,7 @@ public sealed class BankingFeedService(
                     scope.EffectiveFrom <= fromDate && scope.EffectiveThrough >= toDate)
                 .Take(2).ToArrayAsync(cancellationToken);
             if (scopes.Length != 1)
-                throw new InvalidOperationException("Exactly one published cash scope must cover the reporting period.");
+                throw new ReviewedCashScopeUnavailableException();
 
             var scope = scopes[0];
             var accounts = await context.LedgerCashScopeAccounts.AsNoTracking()
@@ -297,3 +297,7 @@ public sealed class BankingFeedService(
 /// <summary>One reviewed cash classification tied to a sealed scope and recorded-time cutoff.</summary>
 public sealed record ReviewedLedgerCashSnapshot(
     int ScopeRevisionId, DateTimeOffset ReviewCutoff, LedgerCashClassificationResult Classifications);
+
+/// <summary>No unambiguous sealed account scope covers the requested window.</summary>
+public sealed class ReviewedCashScopeUnavailableException()
+    : InvalidOperationException("Exactly one published cash scope must cover the reporting period.");

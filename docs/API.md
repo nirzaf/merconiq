@@ -753,6 +753,7 @@ journal sources are in `docs/FINANCE_POSTING.md`.
 | Route | Capability | Behavior |
 | --- | --- | --- |
 | `GET /statements/profit-and-loss`, `GET /statements/balance-sheet` | `View` | Each response gains `rollups`: classified group accounts with same-class subtotals at every depth. |
+| `GET /statements/reviewed-cash-flow` | `View` | Requires `fromDate`, `toDate` (inclusive posting dates) and `reviewCutoff` (ISO 8601 timestamp with offset). Returns sealed scope ID, opening/closing and gross receipts/payments by category, with unclassified amounts and excluded internal transfers separate. A window without one covering published scope returns HTTP 409. The cutoff applies to decisions, not to a historical ledger reconstruction. |
 | `POST /fiscal-years/{fiscalYearId}/adjustment-period` | `Administer` | Creates period 13 for the year, dated on the year end. |
 | `GET/POST /fiscal-periods/{periodId}/account-locks`, `POST .../account-locks/{chartOfAccountId}/release` | `View` / `Approve` / `Administer` | Locks a posting account for one period; release needs a reason. |
 | `GET/POST /bank-statements`, `GET /bank-statements/{id}`, `GET /bank-statements/{id}/reconciliation` | `View` / `Edit` | Import a statement that must foot exactly; read it with its matches and the reconciliation figures. |

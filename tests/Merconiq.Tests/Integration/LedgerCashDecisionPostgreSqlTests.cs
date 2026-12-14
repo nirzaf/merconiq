@@ -1,3 +1,11 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Merconiq.Core.Models;
+using Merconiq.Web.Controllers.Api.V1;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Moq;
 using System.Data.Common;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
@@ -247,12 +255,73 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         Assert.Equal(10m, historic.Classifications.Operating.Receipts);
         Assert.Equal(10m, historic.Classifications.Unclassified.Receipts);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
             reader.ReadReviewedLedgerCashAsync(f.Company, From, Through.AddDays(1), future));
         await using var otherTenant = fixture.CreateContext($"other-{Guid.NewGuid():N}");
         var foreignReader = new BankingFeedService(otherTenant, NullLogger<BankingFeedService>.Instance);
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
             foreignReader.ReadReviewedLedgerCashAsync(f.Company, From, Through, future));
+    }
+
+    [PostgreSqlFact]
+    public async Task ReviewedCashApiChecksExactCompanyViewBeforeReadingAndDisclosesGrossUnclassified()
+    {
+        var f = await Seed();
+        var principal = await SeedClassifier(f);
+        var other = await Seed();
+        await using var provider = WriterProvider();
+        await Writer(provider, f.Tenant).RecordAsync(principal, f.Company, f.Scope, f.External, Guid.NewGuid(),
+            null, LedgerCashCategory.Financing, "Approved borrowing");
+        var cutoff = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        await using var db = fixture.CreateContext(f.Tenant);
+        var access = new Mock<ICurrentUserAuthorization>(MockBehavior.Strict);
+        access.Setup(x => x.CanAccessCompanyAsync(principal, f.Company, CompanyCapability.View)).ReturnsAsync(true);
+        access.Setup(x => x.CanAccessCompanyAsync(principal, other.Company, CompanyCapability.View)).ReturnsAsync(false);
+        var controller = new ReviewedCashFlowController(
+            new BankingFeedService(db, NullLogger<BankingFeedService>.Instance), access.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = principal } }
+        };
+        Assert.IsType<ForbidResult>(await controller.Get(other.Company, From, Through, cutoff));
+
+        var ok = Assert.IsType<OkObjectResult>(await controller.Get(f.Company, From, Through, cutoff));
+        var payload = Assert.IsType<ApiResponse<ReviewedCashFlowResponse>>(ok.Value).Data!;
+        Assert.Equal(10m, payload.Financing.Receipts);
+        Assert.Equal(10m, payload.Unclassified.Receipts);
+        Assert.Equal(20m, payload.NetMovement);
+        Assert.False(payload.IsFullyClassified);
+        Assert.Equal(f.Scope, payload.ScopeRevisionId);
+        var problem = Assert.IsAssignableFrom<ObjectResult>(await controller.Get(f.Company, From, Through.AddDays(1), cutoff));
+        Assert.Equal(409, problem.StatusCode);
+        Assert.Equal("/problems/reviewed-cash-scope-unavailable", Assert.IsType<ProblemDetails>(problem.Value).Type);
+        var missingOffset = Assert.IsAssignableFrom<ObjectResult>(
+            await controller.Get(f.Company, From, Through, "2026-01-31T12:00:00"));
+        Assert.Equal(400, missingOffset.StatusCode);
+        access.Verify(x => x.CanAccessCompanyAsync(principal, other.Company, CompanyCapability.View), Times.Once);
+        access.Verify(x => x.CanAccessCompanyAsync(principal, f.Company, CompanyCapability.View), Times.Exactly(3));
+    }
+
+    [PostgreSqlFact]
+    public async Task ReviewedCashHttpRouteRequiresBearerAndRejectsOtherTenantCompany()
+    {
+        var f = await Seed(tenantOverride: "test-tenant");
+        var foreign = await Seed();
+        using var app = new PostgreSqlOrganizationApiFactory(fixture);
+        using var anonymous = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var authorized = app.CreateAuthenticatedClient();
+        const string query = "?fromDate=2026-01-01&toDate=2026-01-31&reviewCutoff=2026-12-31T23%3A59%3A59Z";
+        string Route(int companyId) => $"/api/v1/companies/{companyId}/statements/reviewed-cash-flow{query}";
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(Route(f.Company))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await authorized.GetAsync(Route(foreign.Company))).StatusCode);
+        using var response = await authorized.GetAsync(Route(f.Company));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var result = await response.Content.ReadFromJsonAsync<ApiResponse<ReviewedCashFlowResponse>>();
+        Assert.NotNull(result?.Data);
+        Assert.Equal(f.Scope, result.Data.ScopeRevisionId);
+        Assert.Equal(20m, result.Data.Unclassified.Receipts);
+        Assert.False(result.Data.IsFullyClassified);
     }
 
     private sealed class AfterScopeRead(Func<Task> publish) : DbCommandInterceptor
@@ -351,9 +420,9 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         Assert.Equal(state, pg.SqlState);
     }
 
-    private async Task<Fixture> Seed(Func<string, InventoryDbContext>? create = null)
+    private async Task<Fixture> Seed(Func<string, InventoryDbContext>? create = null, string? tenantOverride = null)
     {
-        string tenant = $"cash-decision-{Guid.NewGuid():N}";
+        string tenant = tenantOverride ?? $"cash-decision-{Guid.NewGuid():N}";
         await using var db = create is null ? fixture.CreateContext(tenant) : create(tenant);
         var company = new Company { Code = "CASH", LegalName = "Cash Fixture", BaseCurrency = "USD" };
         db.Add(company);

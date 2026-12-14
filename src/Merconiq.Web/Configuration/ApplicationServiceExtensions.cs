@@ -77,7 +77,9 @@ public static class ApplicationServiceExtensions
         services.AddScoped<IFifoValuationService, Merconiq.Infrastructure.Services.FifoValuationService>();
         services.AddScoped<IAutoReorderService, Merconiq.Infrastructure.Services.AutoReorderService>();
         services.AddScoped<IShopFloorService, Merconiq.Infrastructure.Services.ShopFloorService>();
-        services.AddScoped<IBankingFeedService, Merconiq.Infrastructure.Services.BankingFeedService>();
+        services.AddScoped<Merconiq.Infrastructure.Services.BankingFeedService>();
+        services.AddScoped<IBankingFeedService>(provider =>
+            provider.GetRequiredService<Merconiq.Infrastructure.Services.BankingFeedService>());
         services.AddScoped<ICommercialLifecycleService, Merconiq.Infrastructure.Services.CommercialLifecycleService>();
 
         services.AddOptions<ForecastingOptions>()

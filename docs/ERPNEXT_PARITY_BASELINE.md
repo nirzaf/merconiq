@@ -100,5 +100,5 @@ ledger lines, and recorded review history in one PostgreSQL repeatable-read
 snapshot. It never selects today's account mappings as a fallback or classifies
 an unkeyed legacy decision chain. Missing, withdrawn or unverified classifications
 remain visible as gross unclassified receipts and payments. The review cutoff is
-not a historical journal snapshot. The public report and browser workflow remain
-unchanged.
+not a historical journal snapshot. The read-only company statements API exposes these totals to authorized viewers.
+The existing report and browser workflow remain unchanged.
