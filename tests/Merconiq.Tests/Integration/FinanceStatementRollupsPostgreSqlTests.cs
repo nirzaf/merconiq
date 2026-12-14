@@ -240,7 +240,8 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
         var posted = await WithPostingAsync(tenantId, service => service.PostAsync(
             new JournalPostingRequest(companyId, saleDate, "USD", "Cash receipt", "Manual",
                 "CF-REVERSE-ORIGINAL", "Post", 1,
-                [Line(cashAccount, 120m, 0m), Line(accounts["4100"], 0m, 120m)]), Actor));
+                [Line(cashAccount, 60m, 0m), Line(cashAccount, 60m, 0m),
+                    Line(accounts["4100"], 0m, 120m)]), Actor));
         var request = new ReverseJournalRequest(companyId, posted.JournalEntryId, "Duplicate receipt", reversalDate);
         var reversal = await WithPostingAsync(tenantId, service => service.ReverseAsync(request, Actor));
         var replay = await WithPostingAsync(tenantId, service => service.ReverseAsync(request, Actor));
@@ -268,11 +269,26 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
             .Should().Equal(
                 (posted.JournalEntryId, saleDate, null, 120m, 0m, 120m, 120m),
                 (reversal.JournalEntryId, reversalDate, posted.JournalEntryId, 0m, 120m, 120m, 120m));
-        var originalLine = detailed.JournalMovements[0].CashLines.Should().ContainSingle().Which;
-        var reversalLine = detailed.JournalMovements[1].CashLines.Should().ContainSingle().Which;
-        reversalLine.JournalLineId.Should().NotBe(originalLine.JournalLineId);
-        reversalLine.ChartOfAccountId.Should().Be(originalLine.ChartOfAccountId);
-        (reversalLine.Debit, reversalLine.Credit).Should().Be((originalLine.Credit, originalLine.Debit));
+        var originalLines = detailed.JournalMovements[0].CashLines;
+        var reversalLines = detailed.JournalMovements[1].CashLines;
+        originalLines.Should().HaveCount(2).And.OnlyContain(line => line.ReversalOfJournalLineId == null);
+        reversalLines.Should().HaveCount(2);
+        for (var index = 0; index < originalLines.Count; index++)
+        {
+            var originalLine = originalLines[index];
+            var reversalLine = reversalLines[index];
+            reversalLine.JournalLineId.Should().NotBe(originalLine.JournalLineId);
+            reversalLine.ReversalOfJournalLineId.Should().Be(originalLine.JournalLineId);
+            reversalLine.LineNumber.Should().Be(originalLine.LineNumber);
+            reversalLine.ChartOfAccountId.Should().Be(originalLine.ChartOfAccountId);
+            (reversalLine.Debit, reversalLine.Credit).Should().Be((originalLine.Credit, originalLine.Debit));
+        }
+
+        var reversalOnly = await service.ReadLedgerCashEvidenceAsync(companyId, reversalDate, reversalDate, [cashAccount]);
+        reversalOnly.Reconciliation.Should().BeEquivalentTo(reversalPeriod);
+        reversalOnly.JournalMovements.Should().ContainSingle().Which.CashLines
+            .Select(line => line.ReversalOfJournalLineId)
+            .Should().Equal(originalLines.Select(line => (int?)line.JournalLineId));
     }
 
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);

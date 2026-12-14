@@ -114,7 +114,12 @@ public sealed record LedgerCashLineEvidence(
     int LineNumber,
     int ChartOfAccountId,
     decimal Debit,
-    decimal Credit);
+    decimal Credit)
+{
+    /// <summary>The matching original line for a posted reversal, even outside the report period.
+    /// A null value grants no basis for inheriting a cash-flow classification.</summary>
+    public int? ReversalOfJournalLineId { get; init; }
+}
 
 /// <summary>Posted cash legs for one journal before any cash-flow classification.</summary>
 public sealed record LedgerCashJournalMovement(

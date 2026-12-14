@@ -107,6 +107,7 @@ public sealed class BankingFeedService(
             LineNumber = (int?)null,
             Date = (DateOnly?)null,
             ReversalOf = (int?)null,
+            OriginalLineId = (int?)null,
             Debit = lines.Where(line => line.ChartOfAccountId == account.Id && line.JournalEntry.PostingDate < fromDate)
                 .Sum(line => (decimal?)(line.Debit - line.Credit)) ?? 0m,
             Credit = 0m,
@@ -124,6 +125,17 @@ public sealed class BankingFeedService(
                 LineNumber = (int?)line.LineNumber,
                 Date = (DateOnly?)line.JournalEntry.PostingDate,
                 ReversalOf = line.JournalEntry.ReversalOfJournalEntryId,
+                // The posting kernel preserves line order and reverses debit and credit.
+                // Match the immutable original journal and exact mirror, not amount alone.
+                // Its date may be outside the report window.
+                OriginalLineId = line.JournalEntry.ReversalOfJournalEntryId == null ? null
+                    : context.JournalLines.Where(original => original.TenantId == line.TenantId
+                        && original.CompanyId == companyId && original.JournalEntry.CompanyId == companyId
+                        && original.JournalEntryId == line.JournalEntry.ReversalOfJournalEntryId
+                        && original.LineNumber == line.LineNumber
+                        && original.ChartOfAccountId == line.ChartOfAccountId
+                        && original.Debit == line.Credit && original.Credit == line.Debit)
+                        .Select(original => (int?)original.Id).FirstOrDefault(),
                 line.Debit,
                 line.Credit,
                 JournalDebit = line.JournalEntry.TotalDebit,
@@ -144,7 +156,10 @@ public sealed class BankingFeedService(
             {
                 CashLines = group.OrderBy(row => row.LineNumber)
                     .Select(row => new LedgerCashLineEvidence(row.LineId!.Value, row.LineNumber!.Value,
-                        row.AccountId, row.Debit, row.Credit)).ToArray()
+                        row.AccountId, row.Debit, row.Credit)
+                    {
+                        ReversalOfJournalLineId = row.OriginalLineId
+                    }).ToArray()
             })
             .OrderBy(row => row.PostingDate).ThenBy(row => row.JournalEntryId).ToArray();
         var openingBalance = openingRows.Sum(row => row.Debit);
