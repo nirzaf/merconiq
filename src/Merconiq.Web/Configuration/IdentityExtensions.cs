@@ -30,6 +30,7 @@ public static class IdentityExtensions
         services.AddSingleton<HostTenantResolver>();
         services.AddScoped<AdminBootstrapService>();
         services.AddScoped<CurrentUserAuthorization>();
+        services.AddScoped<CashScopePublicationService>();
         services.AddScoped<ICurrentUserAuthorization>(serviceProvider =>
             serviceProvider.GetRequiredService<CurrentUserAuthorization>());
         services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler,

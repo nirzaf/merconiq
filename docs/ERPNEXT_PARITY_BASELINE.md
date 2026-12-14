@@ -63,6 +63,12 @@ connect the existing cash-flow report to those records. PostgreSQL binds revisio
 and account membership to the same tenant/company, rejects overlapping published
 periods, requires a nonempty set that is sealed in one transaction, and prevents
 editing or appending to a published revision. The migration refuses downgrade if
-scope facts exist. Do not treat this schema as an authorized approval workflow:
-no HTTP endpoint, actor attribution, publication permission, or report migration
-is provided by this slice.
+scope facts exist.
+
+The internal publisher requires a current server-authenticated session, a
+stored `CashScopePublisher` role, and an explicit active company `Approve` grant.
+Tenant administrators cannot bypass that grant. Scope, memberships and audit
+receipt commit together. Retries by the same currently authorized actor with the
+same effective dates and account set return the existing sealed revision without
+another receipt. No role provisioning, HTTP endpoint, report migration, or change
+to the existing cash-flow output is provided by this slice.
