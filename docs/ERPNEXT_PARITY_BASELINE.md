@@ -94,3 +94,11 @@ decision ID even after a correction; conflicting retries and stale predecessors
 are refused. The decision and audit receipt commit together. Existing unkeyed
 history is retained, and downgrade refuses to discard recorded request IDs.
 This is not a public role, API, browser workflow or change to the cash-flow report.
+
+The repository-level read combines a covering sealed scope, its cash accounts,
+ledger lines, and recorded review history in one PostgreSQL repeatable-read
+snapshot. It never selects today's account mappings as a fallback or classifies
+an unkeyed legacy decision chain. Missing, withdrawn or unverified classifications
+remain visible as gross unclassified receipts and payments. The review cutoff is
+not a historical journal snapshot. The public report and browser workflow remain
+unchanged.

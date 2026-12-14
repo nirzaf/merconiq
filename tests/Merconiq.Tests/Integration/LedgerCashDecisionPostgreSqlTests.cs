@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -6,12 +7,14 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Merconiq.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
 using Merconiq.Core.Interfaces;
 using Merconiq.Web.Security;
 using Merconiq.Web.Tenancy;
 using Merconiq.Core.Entities;
 using Merconiq.Core.Services;
 using Merconiq.Infrastructure.Data;
+using Merconiq.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Xunit;
@@ -196,6 +199,76 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         {
             await using var drop = new NpgsqlCommand($"DROP SCHEMA \"{schema}\" CASCADE", connection);
             await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task ReviewedReaderUsesSealedSnapshotAndLeavesUntrustedHistoryUnclassified()
+    {
+        var f = await Seed();
+        var principal = await SeedClassifier(f);
+        await using var provider = WriterProvider();
+        var writer = Writer(provider, f.Tenant);
+        var original = await writer.RecordAsync(principal, f.Company, f.Scope, f.External, Guid.NewGuid(),
+            null, LedgerCashCategory.Operating, "Approved original");
+        // A pre-writer row or any chain descended from it cannot supply approval evidence.
+        var legacy = await Add(f, f.SecondExternal, LedgerCashCategory.Operating);
+        await writer.RecordAsync(principal, f.Company, f.Scope, f.SecondExternal, Guid.NewGuid(),
+            legacy.Id, LedgerCashCategory.Financing, "Reviewed successor of untrusted history");
+        await using var data = fixture.CreateContext(f.Tenant);
+        var originalTime = await data.LedgerCashDecisions.Where(decision => decision.Id == original)
+            .Select(decision => decision.RecordedAt).SingleAsync();
+        var future = DateTimeOffset.UtcNow.AddMinutes(5);
+
+        var publishDuringRead = new AfterScopeRead(async () =>
+        {
+            await writer.RecordAsync(principal, f.Company, f.Scope, f.External, Guid.NewGuid(),
+                original, LedgerCashCategory.Investing, "Approved correction");
+        });
+        await using var snapshotContext = fixture.CreateContext(f.Tenant, null, publishDuringRead);
+        var reader = new BankingFeedService(snapshotContext, NullLogger<BankingFeedService>.Instance);
+        var current = await reader.ReadReviewedLedgerCashAsync(f.Company, From, Through, future);
+        Assert.Equal(f.Scope, current.ScopeRevisionId);
+        Assert.Equal(1, publishDuringRead.Invocations);
+        Assert.Equal(10m, current.Classifications.Operating.Receipts);
+        Assert.Equal(0m, current.Classifications.Investing.Receipts);
+        Assert.Equal(10m, current.Classifications.Unclassified.Receipts);
+        Assert.Equal(20m, current.Classifications.Reconciliation.ClosingBalance);
+
+        var subsequent = await reader.ReadReviewedLedgerCashAsync(f.Company, From, Through, future);
+        Assert.Equal(10m, subsequent.Classifications.Investing.Receipts);
+        Assert.Equal(10m, subsequent.Classifications.Unclassified.Receipts);
+        Assert.Equal(current.Classifications.Reconciliation.ClosingBalance,
+            subsequent.Classifications.Reconciliation.ClosingBalance);
+
+        var historic = await reader.ReadReviewedLedgerCashAsync(f.Company, From, Through,
+            originalTime.ToOffset(TimeSpan.FromHours(3)));
+        Assert.Equal(originalTime, historic.ReviewCutoff);
+        Assert.Equal(10m, historic.Classifications.Operating.Receipts);
+        Assert.Equal(10m, historic.Classifications.Unclassified.Receipts);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            reader.ReadReviewedLedgerCashAsync(f.Company, From, Through.AddDays(1), future));
+        await using var otherTenant = fixture.CreateContext($"other-{Guid.NewGuid():N}");
+        var foreignReader = new BankingFeedService(otherTenant, NullLogger<BankingFeedService>.Instance);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            foreignReader.ReadReviewedLedgerCashAsync(f.Company, From, Through, future));
+    }
+
+    private sealed class AfterScopeRead(Func<Task> publish) : DbCommandInterceptor
+    {
+        internal int Invocations { get; private set; }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Invocations == 0 && command.CommandText.Contains("FROM \"LedgerCashScopes\"", StringComparison.Ordinal))
+            {
+                Invocations++;
+                await publish();
+            }
+            return result;
         }
     }
 

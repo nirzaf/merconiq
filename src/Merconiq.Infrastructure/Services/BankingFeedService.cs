@@ -2,6 +2,7 @@ using Merconiq.Core.Entities;
 using Merconiq.Core.Exceptions;
 using Merconiq.Core.Interfaces;
 using Merconiq.Core.Models;
+using Merconiq.Core.Services;
 using Merconiq.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -169,6 +170,64 @@ public sealed class BankingFeedService(
             journalMovements) { TenantId = context.CurrentTenantId };
     }
 
+    /// <summary>Builds a classified snapshot using sealed accounts and recorded reviews.
+    /// This repository-level read does not authorize a caller or expose a report endpoint.
+    /// The cutoff is for review decisions, not a historical view of journal posting activity.</summary>
+    public async Task<ReviewedLedgerCashSnapshot> ReadReviewedLedgerCashAsync(
+        int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
+        CancellationToken cancellationToken = default)
+    {
+        if (companyId <= 0 || fromDate > toDate || reviewCutoff == default)
+            throw new ArgumentException("A valid company, ordered reporting dates and review cutoff are required.");
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("Reviewed cash classification requires PostgreSQL.");
+
+        var cutoff = reviewCutoff.ToUniversalTime();
+        string tenant = context.CurrentTenantId;
+        ReviewedLedgerCashSnapshot? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var scopes = await context.LedgerCashScopes.AsNoTracking()
+                .Where(scope => scope.IsPublished && scope.CompanyId == companyId &&
+                    scope.EffectiveFrom <= fromDate && scope.EffectiveThrough >= toDate)
+                .Take(2).ToArrayAsync(cancellationToken);
+            if (scopes.Length != 1)
+                throw new InvalidOperationException("Exactly one published cash scope must cover the reporting period.");
+
+            var scope = scopes[0];
+            var accounts = await context.LedgerCashScopeAccounts.AsNoTracking()
+                .Where(account => account.CompanyId == companyId && account.LedgerCashScopeId == scope.Id)
+                .OrderBy(account => account.ChartOfAccountId)
+                .Select(account => account.ChartOfAccountId).ToArrayAsync(cancellationToken);
+            var approved = new LedgerCashScopeRevision(scope.Id, tenant, companyId, scope.EffectiveFrom,
+                scope.EffectiveThrough, accounts);
+            var evidence = await ReadLedgerCashEvidenceAsync(companyId, fromDate, toDate, accounts, cancellationToken);
+            var lineIds = evidence.JournalMovements.SelectMany(journal => journal.CashLines)
+                .Select(line => line.JournalLineId).ToArray();
+
+            var facts = await context.LedgerCashDecisions.AsNoTracking()
+                .Where(decision => decision.CompanyId == companyId && decision.LedgerCashScopeId == scope.Id &&
+                    decision.RecordedAt <= cutoff && lineIds.Contains(decision.JournalLineId))
+                .Select(decision => new
+                {
+                    decision.RequestId,
+                    Review = new LedgerCashReviewDecision(decision.Id, decision.TenantId, decision.CompanyId,
+                        decision.LedgerCashScopeId, decision.JournalLineId, decision.SupersedesDecisionId,
+                        decision.RecordedAt, decision.Category)
+                }).ToArrayAsync(cancellationToken);
+
+            // Older unkeyed records have no trusted-writer provenance. Do not splice their successors
+            // into a new chain, or let such a chain turn an unresolved line into a classified one.
+            var legacyLines = facts.Where(fact => fact.RequestId is null || fact.RequestId == Guid.Empty)
+                .Select(fact => fact.Review.JournalLineId).ToHashSet();
+            var history = facts.Where(fact => !legacyLines.Contains(fact.Review.JournalLineId))
+                .Select(fact => fact.Review).ToArray();
+            var classifications = LedgerCashClassification.CalculateReviewedAsOf(evidence, approved, cutoff, history);
+            result = new ReviewedLedgerCashSnapshot(scope.Id, cutoff, classifications);
+        }, cancellationToken);
+        return result ?? throw new InvalidOperationException("No classified cash snapshot was returned.");
+    }
+
     private static int[] ValidateCashScope(
         int companyId, DateOnly fromDate, DateOnly toDate, IReadOnlyCollection<int> accountIds)
     {
@@ -234,3 +293,7 @@ public sealed class BankingFeedService(
             NetCashChange: netChange);
     }
 }
+
+/// <summary>One reviewed cash classification tied to a sealed scope and recorded-time cutoff.</summary>
+public sealed record ReviewedLedgerCashSnapshot(
+    int ScopeRevisionId, DateTimeOffset ReviewCutoff, LedgerCashClassificationResult Classifications);
