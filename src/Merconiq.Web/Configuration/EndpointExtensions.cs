@@ -52,6 +52,7 @@ public static class EndpointExtensions
         app.MapRazorComponents<Components.App>()
             .AddInteractiveServerRenderMode();
         app.MapHealthChecks("/health");
+        app.MapPreviewItemCatalogue();
 
         var v1 = app.MapGroup("/api/v1")
             .WithTags("API v1")

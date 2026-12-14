@@ -148,9 +148,15 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Merconiq.Web.Pr
 
 public sealed class CookieAuthenticationWebApplicationFactory : CustomWebApplicationFactory
 {
+    internal bool EnablePreviewItemCatalogue { get; init; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
+        if (EnablePreviewItemCatalogue)
+        {
+            builder.UseSetting("Preview:ItemCatalogue:Enabled", "true");
+        }
         builder.ConfigureTestServices(services =>
         {
             services.AddAuthentication(options =>

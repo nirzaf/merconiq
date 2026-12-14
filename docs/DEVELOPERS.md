@@ -103,3 +103,20 @@ and roll back on failure. The commit saves pending changes before completing
 the transaction. Use the ordinary save path when an operation does not require
 its own broader transaction. Finance and inventory extensions must use the
 existing authorized posting commands rather than write ledger or stock rows directly.
+
+## Internal item catalogue preview
+
+The opt-in endpoint `GET /preview/api/items` is absent by default and cannot
+be enabled in Production or Staging. For a local Development evaluation only,
+set `Preview__ItemCatalogue__Enabled=true`. Use the same host and an ordinary
+signed-in Identity application cookie. The existing company View policy still
+applies, and the tenant is determined exclusively by the configured request
+host. A bearer token is not accepted on this route.
+
+The JSON response contains `items` (`id`, `itemCode`, `description`),
+`totalCount`, `page` and `pageSize`. Pagination defaults are 1 and 25, with
+limits of 10,000 for the page and 100 for the page size. Invalid pagination
+returns 400; missing cookie returns 401; insufficient access returns 403.
+Responses are not cacheable. The endpoint does not accept edits and does not
+change the existing Blazor catalogue or bearer-protected API. The Testing
+environment can explicitly enable it for automated integration tests.
