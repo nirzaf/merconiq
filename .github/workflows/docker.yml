@@ -40,7 +40,7 @@ jobs:
       candidate_tag: ${{ steps.candidate.outputs.candidate_tag }}
     steps:
       - name: Checkout workflow revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -90,7 +90,7 @@ jobs:
           [[ "$SHA" =~ ^[a-f0-9]{40}$ ]]
           printf 'candidate_sha=%s\ncandidate_ref=%s\ncandidate_kind=%s\ncandidate_tag=%s\n' "$SHA" "$REF" "$KIND" "$TAG" >> "$GITHUB_OUTPUT"
       - name: Checkout exact candidate
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.candidate.outputs.candidate_sha }}
           fetch-depth: 0
@@ -118,11 +118,11 @@ jobs:
         run: scripts/wait-for-validated-sha.sh --repository "$GITHUB_REPOSITORY" --sha "$CANDIDATE_SHA"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -140,7 +140,7 @@ jobs:
 
       - name: Build candidate image
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./Dockerfile
@@ -187,8 +187,8 @@ jobs:
           MACHINE: ${{ matrix.machine }}
           SOURCE: ${{ needs.stage-ref.outputs.candidate_sha }}
         run: test "$(uname -m)" = "$MACHINE" && test "$(git rev-parse HEAD)" = "$SOURCE"
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./Dockerfile
@@ -257,9 +257,8 @@ jobs:
           test "sha256:$(skopeo inspect --raw "$target" | sha256sum | cut -d' ' -f1)" = "$EXPECTED_DIGEST"
 
   build-and-push:
-    name: Publish verified OCI image
     needs: [stage-image, native-forecast, native-smoke]
-    if: github.event_name != 'pull_request' && inputs.dry_run != true
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs.dry_run != true
     runs-on: ubuntu-24.04
     permissions:
       contents: read

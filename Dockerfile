@@ -16,8 +16,7 @@ RUN dotnet test tests/Merconiq.Tests/Merconiq.Tests.csproj \
     --configuration Release --no-restore \
     --filter "FullyQualifiedName~DemandForecastServiceTests" \
     --logger "trx;LogFileName=forecast.trx" --results-directory /tmp/forecast-results \
-    && grep -Eq '<Counters[^>]* passed="[1-9][0-9]*"' /tmp/forecast-results/forecast.trx \
-    && grep -Eq '<Counters[^>]* failed="0"[^>]* notExecuted="0"' /tmp/forecast-results/forecast.trx
+    && sh scripts/verify-forecast-trx.sh /tmp/forecast-results/forecast.trx
 
 FROM sdk AS build
 RUN dotnet restore src/Merconiq.Web/Merconiq.Web.csproj
