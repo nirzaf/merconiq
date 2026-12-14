@@ -143,7 +143,11 @@ public sealed record LedgerCashJournalMovement(
 /// <summary>One ledger snapshot with balances and the in-period entries that explain them.</summary>
 public sealed record LedgerCashEvidence(
     LedgerCashReconciliation Reconciliation,
-    IReadOnlyList<LedgerCashJournalMovement> JournalMovements);
+    IReadOnlyList<LedgerCashJournalMovement> JournalMovements)
+{
+    /// <summary>The tenant bound by the ledger reader, not taken from review input.</summary>
+    public string? TenantId { get; init; }
+}
 
 public sealed record CashFlowStatementReport(
     int CompanyId,

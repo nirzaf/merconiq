@@ -169,6 +169,7 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
 
         var detailed = await service.ReadLedgerCashEvidenceAsync(companyId, day, day,
             [till.Id, accounts["1000"], till.Id]);
+        detailed.TenantId.Should().Be(tenantId);
         detailed.Reconciliation.Should().BeEquivalentTo(report);
         detailed.JournalMovements.Select(entry => (entry.CashDebit, entry.CashCredit)).Should()
             .Equal((120m, 0m), (1000m, 0m), (75m, 75m), (40m, 40m));

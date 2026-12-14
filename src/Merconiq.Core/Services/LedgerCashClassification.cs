@@ -9,6 +9,11 @@ public enum LedgerCashCategory
     Financing
 }
 
+/// <summary>An already approved cash-line assignment supplied by a trusted review reader.
+/// This record does not persist approval or establish that its caller has authority.</summary>
+public sealed record ApprovedLedgerCashLineAssignment(
+    string TenantId, int CompanyId, int ScopeRevisionId, int JournalLineId, LedgerCashCategory Category);
+
 public readonly record struct LedgerCashGross(decimal Receipts, decimal Payments)
 {
     public decimal Net => Receipts - Payments;
@@ -33,6 +38,41 @@ public sealed record LedgerCashClassificationResult(
 /// This calculator grants no approval, infers no reversal linkage and persists nothing.</summary>
 public static class LedgerCashClassification
 {
+    /// <summary>Matches already-approved scope and classifications to one tenant-bound
+    /// snapshot. Missing assignments, including reversals, stay unclassified.</summary>
+    public static LedgerCashClassificationResult CalculateReviewed(
+        LedgerCashEvidence evidence,
+        LedgerCashScopeRevision approvedScope,
+        IReadOnlyCollection<ApprovedLedgerCashLineAssignment> approvedAssignments)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(approvedScope);
+        ArgumentNullException.ThrowIfNull(approvedAssignments);
+        if (string.IsNullOrWhiteSpace(evidence.TenantId))
+            throw new ArgumentException("Reviewed classification requires a tenant-bound ledger snapshot.", nameof(evidence));
+
+        var period = evidence.Reconciliation;
+        var scope = LedgerCashScopePolicy.Resolve(
+            evidence.TenantId, period.CompanyId, period.FromDate, period.ToDate, [approvedScope]);
+        if (period.AccountIds.Count != scope.AccountIds.Count
+            || !period.AccountIds.ToHashSet().SetEquals(scope.AccountIds))
+            throw new ArgumentException("The approved account scope does not match the snapshot.", nameof(approvedScope));
+
+        var assignments = new Dictionary<int, LedgerCashCategory>();
+        foreach (var assignment in approvedAssignments)
+        {
+            if (assignment.TenantId != evidence.TenantId || assignment.CompanyId != period.CompanyId
+                || assignment.ScopeRevisionId != scope.RevisionId)
+                throw new ArgumentException("The assignment does not belong to this tenant, company, and scope.",
+                    nameof(approvedAssignments));
+            if (!assignments.TryAdd(assignment.JournalLineId, assignment.Category))
+                throw new ArgumentException("A cash line must have a single active approved assignment.",
+                    nameof(approvedAssignments));
+        }
+
+        return Calculate(evidence, assignments);
+    }
+
     public static LedgerCashClassificationResult Calculate(
         LedgerCashEvidence evidence,
         IReadOnlyDictionary<int, LedgerCashCategory> assignments)

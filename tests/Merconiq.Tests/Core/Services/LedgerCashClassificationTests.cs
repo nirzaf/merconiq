@@ -74,6 +74,59 @@ public sealed class LedgerCashClassificationTests
             new Dictionary<int, LedgerCashCategory>()));
     }
 
+    [Fact]
+    public void ReviewedAssignmentsPreserveBothCompoundCashLegs()
+    {
+        var report = LedgerCashClassification.CalculateReviewed(
+            Evidence() with { TenantId = "tenant-a" }, Scope(),
+            [Assignment(3, LedgerCashCategory.Financing), Assignment(4, LedgerCashCategory.Investing)]);
+
+        Assert.Equal(new LedgerCashGross(40m, 0m), report.Financing);
+        Assert.Equal(new LedgerCashGross(0m, 40m), report.Investing);
+        Assert.Equal(new LedgerCashGross(1120m, 0m), report.Unclassified);
+        Assert.False(report.IsFullyClassified);
+    }
+
+    [Theory]
+    [InlineData("tenant-b", 1, 7, 3)]
+    [InlineData("tenant-a", 2, 7, 3)]
+    [InlineData("tenant-a", 1, 8, 3)]
+    [InlineData("tenant-a", 1, 7, 5)]
+    [InlineData("tenant-a", 1, 7, 99)]
+    public void ReviewedAssignmentsRejectWrongProvenanceTransfersAndUnknownLines(
+        string tenant, int company, int revision, int line)
+    {
+        Assert.Throws<ArgumentException>(() => LedgerCashClassification.CalculateReviewed(
+            Evidence() with { TenantId = "tenant-a" }, Scope(),
+            [new(tenant, company, revision, line, LedgerCashCategory.Financing)]));
+    }
+
+    [Fact]
+    public void ReviewedAssignmentsRejectDuplicates()
+    {
+        var approval = Assignment(3, LedgerCashCategory.Financing);
+        Assert.Throws<ArgumentException>(() => LedgerCashClassification.CalculateReviewed(
+            Evidence() with { TenantId = "tenant-a" }, Scope(), [approval, approval]));
+    }
+
+    [Fact]
+    public void ReviewedAssignmentsRequireABoundSnapshotAndAnExactApprovedScope()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            LedgerCashClassification.CalculateReviewed(Evidence(), Scope(), []));
+        var evidence = Evidence() with { TenantId = "tenant-a" };
+        Assert.Throws<ArgumentException>(() =>
+            LedgerCashClassification.CalculateReviewed(evidence, Scope() with { AccountIds = [1, 3] }, []));
+        Assert.Throws<InvalidOperationException>(() =>
+            LedgerCashClassification.CalculateReviewed(evidence, Scope() with { TenantId = "tenant-b" }, []));
+        Assert.Throws<InvalidOperationException>(() =>
+            LedgerCashClassification.CalculateReviewed(evidence, Scope() with { EffectiveThrough = January }, []));
+    }
+
+    private static LedgerCashScopeRevision Scope() => new(7, "tenant-a", 1, January, January.AddDays(30), [2, 1]);
+    private static ApprovedLedgerCashLineAssignment Assignment(int lineId, LedgerCashCategory category) =>
+        new("tenant-a", 1, 7, lineId, category);
+
     private static LedgerCashEvidence Evidence() =>
         new(new(1, January, January.AddDays(30), [1, 2], 500m, 1620m),
             [

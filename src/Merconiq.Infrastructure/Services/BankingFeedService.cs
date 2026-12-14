@@ -166,7 +166,7 @@ public sealed class BankingFeedService(
         return new LedgerCashEvidence(
             new LedgerCashReconciliation(companyId, fromDate, toDate, selected, openingBalance,
                 openingBalance + journalMovements.Sum(row => row.NetMovement)),
-            journalMovements);
+            journalMovements) { TenantId = context.CurrentTenantId };
     }
 
     private static int[] ValidateCashScope(
