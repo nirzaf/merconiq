@@ -3,6 +3,7 @@ using FluentAssertions;
 using Merconiq.Core.Entities;
 using Merconiq.Core.Interfaces;
 using Merconiq.Core.Models;
+using Merconiq.Core.Services;
 using Merconiq.Infrastructure.Data;
 using Merconiq.Infrastructure.Services;
 using Merconiq.Tests.Infrastructure;
@@ -181,6 +182,29 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
             .Select(line => line.JournalLineId).ToArray();
         ledgerLineIds.Should().OnlyContain(id => id > 0);
         ledgerLineIds.Should().OnlyHaveUniqueItems();
+
+        // The fixture author assigns these known synthetic movements. The calculator
+        // itself receives only immutable line IDs and never guesses from amounts.
+        var sale = detailed.JournalMovements[0].CashLines.Single();
+        var loan = detailed.JournalMovements[1].CashLines.Single();
+        var assignments = new Dictionary<int, LedgerCashCategory>
+        {
+            [sale.JournalLineId] = LedgerCashCategory.Operating,
+            [loan.JournalLineId] = LedgerCashCategory.Financing
+        };
+        var incomplete = LedgerCashClassification.Calculate(detailed, assignments);
+        incomplete.IsFullyClassified.Should().BeFalse();
+        incomplete.Unclassified.Should().Be(new LedgerCashGross(40m, 40m));
+        assignments[compound.CashLines[0].JournalLineId] = LedgerCashCategory.Investing;
+        assignments[compound.CashLines[1].JournalLineId] = LedgerCashCategory.Financing;
+        var classified = LedgerCashClassification.Calculate(detailed, assignments);
+        classified.IsFullyClassified.Should().BeTrue();
+        classified.Operating.Net.Should().Be(120m);
+        classified.Investing.Net.Should().Be(-40m);
+        classified.Financing.Net.Should().Be(1040m);
+        classified.InternalTransfers.Should().Be(new LedgerCashGross(75m, 75m));
+        classified.Reconciliation.ClosingBalance.Should().Be(1620m);
+
         detailed.JournalMovements.Should().OnlyContain(entry => entry.PostingDate == day && entry.ReversalOfJournalEntryId == null);
 
         var otherCompany = await CreateCompanyAsync(tenantId, "CASH-OTHER");

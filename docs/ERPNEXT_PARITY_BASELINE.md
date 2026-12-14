@@ -38,6 +38,8 @@ Merconiq implements equivalent behavior independently on .NET 11/C# 15, Blazor/M
 
 ## Cash-flow acceptance breakdown
 
+The internal `LedgerCashClassification` calculator accepts explicit, caller-reviewed IDs from an evidence snapshot, excludes genuine internal transfers, and retains both gross amounts for unclassified lines even when their net is zero. It rejects assignments outside that snapshot. This does not implement approval persistence, effective historical cash policy, or the customer-facing report.
+
 Source baseline: [cash-flow behavior and its tests](https://github.com/frappe/erpnext/tree/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/report/cash_flow), [account type definitions](https://github.com/frappe/erpnext/blob/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/doctype/account/account.json), and [posted general ledger](https://github.com/frappe/erpnext/tree/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/report/general_ledger). The rows below refine FIN-CF-001; they do not replace the wider upstream inventory.
 
 | Acceptance ID | Behavior to demonstrate | Evidence bar |
