@@ -83,6 +83,14 @@ record. Corrections and withdrawals append facts; an already withdrawn
 decision cannot be withdrawn again. PostgreSQL records the timestamp and
 refuses edits, deletion or downgrade while recorded decisions exist.
 
-This slice stores an actor identifier and reason, but does not grant or verify
-approval authority for writing decisions. No public writer, report integration,
-legacy backfill or automatic reversal classification is enabled.
+The database retains attribution but does not decide whether an operator may
+classify cash. No legacy backfill or automatic reversal classification is enabled.
+
+The internal `CashDecisionService` records approved per-line decisions only for a
+current, tenant-bound Identity user with the stored `CashLineClassifier` role and
+the exact company's active approval grant. A durable request ID binds one
+actor, company and command. An exact retry returns the original immutable
+decision ID even after a correction; conflicting retries and stale predecessors
+are refused. The decision and audit receipt commit together. Existing unkeyed
+history is retained, and downgrade refuses to discard recorded request IDs.
+This is not a public role, API, browser workflow or change to the cash-flow report.

@@ -2234,6 +2234,9 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
             entity.HasIndex(decision => new { decision.TenantId, decision.CompanyId, decision.LedgerCashScopeId,
                 decision.JournalLineId }, "UX_LedgerCashDecision_Original")
                 .IsUnique().HasFilter("\"SupersedesDecisionId\" IS NULL");
+            entity.HasIndex(decision => new { decision.TenantId, decision.CompanyId, decision.ActorId,
+                decision.RequestId }, "UX_LedgerCashDecision_Request")
+                .IsUnique().HasFilter("\"RequestId\" IS NOT NULL");
             entity.HasIndex(decision => decision.SupersedesDecisionId, "UX_LedgerCashDecision_Successor")
                 .IsUnique().HasFilter("\"SupersedesDecisionId\" IS NOT NULL");
             entity.HasIndex(decision => new { decision.TenantId, decision.CompanyId, decision.LedgerCashScopeId,

@@ -15,5 +15,6 @@ public sealed class LedgerCashDecision
     public DateTimeOffset RecordedAt { get; private set; }
     public LedgerCashCategory? Category { get; init; }
     public required string ActorId { get; init; }
+    public Guid? RequestId { get; init; }
     public required string Reason { get; init; }
 }

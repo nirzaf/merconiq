@@ -1,0 +1,151 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Merconiq.Core.Entities;
+using Merconiq.Core.Interfaces;
+using Merconiq.Core.Services;
+using Merconiq.Infrastructure.Data;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Merconiq.Web.Security;
+
+/// <summary>Internal write boundary for historical cash-line review. No public endpoint or role provisioning.</summary>
+internal sealed class CashDecisionService(
+    IServiceScopeFactory scopeFactory,
+    ITenantContext requestTenant,
+    IOptions<IdentityOptions> identityOptions)
+{
+    internal const string ClassifierRole = "CashLineClassifier";
+    internal const string AuditAction = "RecordedCashDecision";
+
+    public async Task<long> RecordAsync(
+        ClaimsPrincipal principal, int companyId, int scopeId, int journalLineId,
+        Guid requestId, long? expectedDecisionId, LedgerCashCategory? category, string reason,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(reason);
+        reason = reason.Trim();
+        if (companyId <= 0 || scopeId <= 0 || journalLineId <= 0 || requestId == Guid.Empty ||
+            expectedDecisionId is <= 0 || reason.Length is < 1 or > 500 ||
+            (category is { } value && !Enum.IsDefined(value)) ||
+            (expectedDecisionId is null && category is null))
+            throw new ArgumentException("Supply valid decision identifiers, category and reason.");
+
+        var identities = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
+        if (identities.Length != 1 || !requestTenant.IsResolved)
+            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
+        var identity = identities[0];
+        string tenant = requestTenant.TenantId;
+        var claims = identityOptions.Value.ClaimsIdentity;
+        string? actor = GetSingleValue(identity, claims.UserIdClaimType);
+        string? securityStamp = GetSingleValue(identity, claims.SecurityStampClaimType);
+        if (string.IsNullOrEmpty(actor) || string.IsNullOrEmpty(securityStamp) ||
+            !string.Equals(GetSingleValue(identity, "tenant_id"), tenant, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var scopedTenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        if (!scopedTenant.IsResolved)
+            scopedTenant.SetTenant(tenant);
+        if (!string.Equals(scopedTenant.TenantId, tenant, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("The decision scope is not bound to the authenticated tenant.");
+
+        var db = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+        if (!db.Database.IsNpgsql())
+            throw new InvalidOperationException("Cash classification requires PostgreSQL.");
+        var unit = new UnitOfWork(db);
+
+        long? resultId = null;
+        await unit.ExecuteInTransactionAsync(async () =>
+        {
+            // Serialize retries by actor, company and key. Read trusted Identity and membership
+            // in the same transaction, and hold shared locks until the decision commits.
+            await unit.AcquireTenantOperationLockAsync(
+                FormattableString.Invariant($"cash-decision-request:{companyId}:{actor}:{requestId:N}"), cancellationToken);
+            var verified = await db.Database.SqlQuery<string>($"""
+                SELECT u."Id" AS "Value"
+                FROM "AspNetUsers" u
+                JOIN "CompanyMemberships" gm ON gm."TenantId" = u."TenantId" AND gm."UserId" = u."Id"
+                JOIN "Companies" c ON c."TenantId" = gm."TenantId" AND c."Id" = gm."CompanyId"
+                JOIN "AspNetUserRoles" ur ON ur."UserId" = u."Id"
+                JOIN "AspNetRoles" r ON r."Id" = ur."RoleId"
+                WHERE u."TenantId" = {tenant} AND u."Id" = {actor} AND u."SecurityStamp" = {securityStamp}
+                  AND (NOT u."LockoutEnabled" OR u."LockoutEnd" IS NULL OR u."LockoutEnd" <= CURRENT_TIMESTAMP)
+                  AND c."Id" = {companyId} AND c."IsActive" AND gm."IsActive"
+                  AND (gm."Capabilities" & {(int)CompanyCapability.Approve}) = {(int)CompanyCapability.Approve}
+                  AND r."Name" = {ClassifierRole}
+                FOR SHARE OF u, gm, c, ur, r
+                """).ToListAsync(cancellationToken);
+            if (verified.Count != 1)
+                throw new UnauthorizedAccessException("A dedicated classifier role and active company approval grant are required.");
+            var trustedActor = verified[0];
+
+            var replay = await FindRequestAsync(db, companyId, trustedActor, requestId, cancellationToken);
+            if (replay is not null)
+            {
+                if (!IsExactRequest(replay))
+                    throw new InvalidOperationException("The request ID is already bound to a different cash decision.");
+                resultId = replay.Id;
+                return;
+            }
+
+            await unit.AcquireTenantOperationLockAsync(
+                FormattableString.Invariant($"cash-decision-line:{companyId}:{scopeId}:{journalLineId}"),
+                cancellationToken);
+            var sequence = db.LedgerCashDecisions.AsNoTracking().Where(decision =>
+                decision.CompanyId == companyId && decision.LedgerCashScopeId == scopeId &&
+                decision.JournalLineId == journalLineId);
+            long? leaf = await sequence.Where(decision =>
+                    !sequence.Any(successor => successor.SupersedesDecisionId == decision.Id))
+                .Select(decision => (long?)decision.Id).SingleOrDefaultAsync(cancellationToken);
+            if (expectedDecisionId != leaf)
+                throw new InvalidOperationException("The reviewed cash decision changed. Refresh before retrying.");
+
+            var decision = new LedgerCashDecision
+            {
+                TenantId = tenant, CompanyId = companyId, LedgerCashScopeId = scopeId,
+                JournalLineId = journalLineId, RequestId = requestId,
+                SupersedesDecisionId = expectedDecisionId, Category = category,
+                ActorId = trustedActor, Reason = reason
+            };
+            // PostgreSQL enforces published scope, eligible line, immutable history and sequence integrity.
+            db.LedgerCashDecisions.Add(decision);
+            await db.SaveChangesAsAsync(trustedActor, cancellationToken);
+            db.AuditLogs.Add(new AuditLog
+            {
+                TenantId = tenant, EntityName = nameof(LedgerCashDecision), Action = AuditAction,
+                Username = trustedActor, Timestamp = decision.RecordedAt.UtcDateTime,
+                KeyValues = JsonSerializer.Serialize(new { decision.Id, companyId, scopeId, journalLineId }),
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    requestId, expectedDecisionId, category = category?.ToString(), reason
+                })
+            });
+            await db.SaveChangesAsAsync(trustedActor, cancellationToken);
+            resultId = decision.Id;
+        }, cancellationToken, async () => resultId is { } id &&
+            await FindRequestAsync(db, companyId, actor, requestId, cancellationToken) is { } recorded &&
+            recorded.Id == id && IsExactRequest(recorded));
+
+        return resultId ?? throw new InvalidOperationException("No cash decision was returned.");
+
+        bool IsExactRequest(LedgerCashDecision existing) =>
+            existing.LedgerCashScopeId == scopeId && existing.JournalLineId == journalLineId &&
+            existing.SupersedesDecisionId == expectedDecisionId && existing.Category == category &&
+            string.Equals(existing.Reason, reason, StringComparison.Ordinal);
+    }
+
+    private static Task<LedgerCashDecision?> FindRequestAsync(
+        InventoryDbContext db, int companyId, string actor, Guid requestId, CancellationToken cancellationToken) =>
+        db.LedgerCashDecisions.AsNoTracking().SingleOrDefaultAsync(decision =>
+            decision.CompanyId == companyId && decision.ActorId == actor && decision.RequestId == requestId,
+            cancellationToken);
+
+    private static string? GetSingleValue(ClaimsIdentity identity, string kind)
+    {
+        var values = identity.FindAll(kind).Take(2).ToArray();
+        return values.Length == 1 && !string.IsNullOrWhiteSpace(values[0].Value) ? values[0].Value : null;
+    }
+}

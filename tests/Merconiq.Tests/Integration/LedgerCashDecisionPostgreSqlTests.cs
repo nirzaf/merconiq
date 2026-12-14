@@ -1,3 +1,14 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Merconiq.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Merconiq.Core.Interfaces;
+using Merconiq.Web.Security;
+using Merconiq.Web.Tenancy;
 using Merconiq.Core.Entities;
 using Merconiq.Core.Services;
 using Merconiq.Infrastructure.Data;
@@ -83,6 +94,170 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         Assert.Equal(2, await db.LedgerCashDecisions.CountAsync());
     }
 
+    [PostgreSqlFact]
+    public async Task WriterChecksAuthorityBeforeReplayAndBindsExactCommandAfterCorrection()
+    {
+        var f = await Seed();
+        var request = await SeedClassifier(f);
+        await using var provider = WriterProvider();
+        var writer = Writer(provider, f.Tenant);
+        var key = Guid.NewGuid();
+
+        Task<long> Original(string reason = "Review", int? line = null) =>
+            writer.RecordAsync(request, f.Company, f.Scope, line ?? f.External, key, null,
+                LedgerCashCategory.Operating, reason);
+
+        var results = await Task.WhenAll(Original(), Original(" Review "));
+        Assert.Equal(results[0], results[1]);
+        var updated = await writer.RecordAsync(request, f.Company, f.Scope, f.External, Guid.NewGuid(),
+            results[0], LedgerCashCategory.Financing, "Correction");
+        Assert.NotEqual(results[0], updated);
+        Assert.Equal(results[0], await Original());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Original("Different evidence"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Original(line: f.SecondExternal));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.RecordAsync(
+            request, f.Company, f.Scope, f.External, Guid.NewGuid(), results[0], null, "Stale withdrawal"));
+
+        await using var db = fixture.CreateContext(f.Tenant);
+        var receipts = await db.AuditLogs.Where(log => log.Action == CashDecisionService.AuditAction).ToListAsync();
+        Assert.Equal(2, receipts.Count);
+        var membership = await db.CompanyMemberships.SingleAsync();
+        Assert.All(receipts, receipt => Assert.Equal(membership.UserId, receipt.Username));
+        membership.IsActive = false;
+        await db.SaveChangesAsAsync("fixture");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Original());
+    }
+
+    [PostgreSqlFact]
+    public async Task WriterRejectsWrongAuthorityAndLeavesNoDecisionIfReceiptFails()
+    {
+        var f = await Seed();
+        var foreign = await Seed();
+        var principal = await SeedClassifier(f);
+        var unauthorized = await SeedClassifier(f, grantRole: false);
+        await using var provider = WriterProvider(new FailDecisionAudit());
+        var writer = Writer(provider, f.Tenant);
+
+        Task<long> Submit(ClaimsPrincipal actor, int company, int scope, int line) =>
+            writer.RecordAsync(actor, company, scope, line, Guid.NewGuid(), null,
+                LedgerCashCategory.Operating, "Synthetic review");
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit(
+            principal, foreign.Company, foreign.Scope, foreign.External));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit(
+            unauthorized, f.Company, f.Scope, f.External));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(
+            principal, f.Company, f.Scope, f.External));
+        Assert.Equal("Synthetic decision receipt failure.", error.Message);
+        await using var db = fixture.CreateContext(f.Tenant);
+        Assert.Empty(await db.LedgerCashDecisions.ToListAsync());
+        Assert.False(await db.AuditLogs.AnyAsync(log => log.Action == CashDecisionService.AuditAction));
+    }
+
+    [PostgreSqlFact]
+    public async Task RequestKeyMigrationAllowsEmptyDowngradeButPreservesRecordedKeys()
+    {
+        const string previous = "20261214174739_AddLedgerCashDecisions";
+        const string target = "20261214204731_BindCashDecisionRequests";
+        var schema = $"cash_request_{Guid.NewGuid():N}";
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using (var create = new NpgsqlCommand($"CREATE SCHEMA \"{schema}\"", connection))
+            await create.ExecuteNonQueryAsync();
+
+        try
+        {
+            var options = new DbContextOptionsBuilder<InventoryDbContext>()
+                .UseNpgsql(new NpgsqlConnectionStringBuilder(fixture.ConnectionString) { SearchPath = schema }.ConnectionString)
+                .ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning)).Options;
+            InventoryDbContext Create(string tenant) => new(options, new TestTenantContext(tenant));
+            await using var migration = Create("migration");
+            var migrator = migration.GetService<IMigrator>();
+            await migrator.MigrateAsync(target);
+            await migrator.MigrateAsync(previous);
+            Assert.DoesNotContain(target, await migration.Database.GetAppliedMigrationsAsync());
+            await migrator.MigrateAsync(target);
+
+            var input = await Seed(Create);
+            var requestId = Guid.NewGuid();
+            await using var db = Create(input.Tenant);
+            db.LedgerCashDecisions.Add(new LedgerCashDecision
+            {
+                TenantId = input.Tenant, CompanyId = input.Company, LedgerCashScopeId = input.Scope,
+                JournalLineId = input.External, ActorId = FixtureActor, Reason = "Retain retry identity",
+                Category = LedgerCashCategory.Operating, RequestId = requestId
+            });
+            await db.SaveChangesAsync();
+            await Reject("55000", () => migrator.MigrateAsync(previous));
+            Assert.Contains(target, await migration.Database.GetAppliedMigrationsAsync());
+            Assert.Equal(requestId, await db.LedgerCashDecisions.Select(decision => decision.RequestId).SingleAsync());
+        }
+        finally
+        {
+            await using var drop = new NpgsqlCommand($"DROP SCHEMA \"{schema}\" CASCADE", connection);
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static readonly IOptions<IdentityOptions> WriterOptions = Options.Create(new IdentityOptions());
+
+    private ServiceProvider WriterProvider(params IInterceptor[] interceptors) => new ServiceCollection()
+        .AddScoped<ITenantContext, TenantContext>()
+        .AddScoped(provider => fixture.CreateContext(
+            provider.GetRequiredService<ITenantContext>().TenantId, null, interceptors))
+        .BuildServiceProvider();
+
+    private static CashDecisionService Writer(ServiceProvider provider, string tenant)
+    {
+        var tenantContext = new TenantContext();
+        tenantContext.SetTenant(tenant);
+        return new CashDecisionService(provider.GetRequiredService<IServiceScopeFactory>(), tenantContext, WriterOptions);
+    }
+
+    private async Task<ClaimsPrincipal> SeedClassifier(Fixture f, bool grantRole = true)
+    {
+        await using var db = fixture.CreateContext(f.Tenant);
+        string actor = Guid.NewGuid().ToString("N");
+        string stamp = Guid.NewGuid().ToString("N");
+        db.Users.Add(new ApplicationUser { TenantId = f.Tenant, Id = actor, UserName = actor, SecurityStamp = stamp });
+        await db.SaveChangesAsAsync("fixture");
+        db.CompanyMemberships.Add(new CompanyMembership
+        {
+            CompanyId = f.Company, UserId = actor, Capabilities = CompanyCapability.Approve, IsActive = true
+        });
+        if (grantRole)
+        {
+            var role = await db.Roles.SingleOrDefaultAsync(role => role.Name == CashDecisionService.ClassifierRole);
+            if (role is null)
+            {
+                role = new IdentityRole(CashDecisionService.ClassifierRole);
+                db.Roles.Add(role);
+            }
+            db.UserRoles.Add(new IdentityUserRole<string> { UserId = actor, RoleId = role.Id });
+        }
+        await db.SaveChangesAsAsync("fixture");
+        var names = WriterOptions.Value.ClaimsIdentity;
+        return new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(names.UserIdClaimType, actor),
+            new Claim(names.SecurityStampClaimType, stamp),
+            new Claim(names.RoleClaimType, CashDecisionService.ClassifierRole),
+            new Claim("tenant_id", f.Tenant)
+        ], IdentityConstants.ApplicationScheme));
+    }
+
+    private sealed class FailDecisionAudit : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<AuditLog>().Any(entry =>
+                entry.State == EntityState.Added && entry.Entity.Action == CashDecisionService.AuditAction))
+                throw new InvalidOperationException("Synthetic decision receipt failure.");
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
     private async Task<LedgerCashDecision> Add(Fixture f, int line, LedgerCashCategory? category, long? prior = null)
     {
         await using var db = fixture.CreateContext(f.Tenant);
@@ -103,10 +278,10 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         Assert.Equal(state, pg.SqlState);
     }
 
-    private async Task<Fixture> Seed()
+    private async Task<Fixture> Seed(Func<string, InventoryDbContext>? create = null)
     {
         string tenant = $"cash-decision-{Guid.NewGuid():N}";
-        await using var db = fixture.CreateContext(tenant);
+        await using var db = create is null ? fixture.CreateContext(tenant) : create(tenant);
         var company = new Company { Code = "CASH", LegalName = "Cash Fixture", BaseCurrency = "USD" };
         db.Add(company);
         await db.SaveChangesAsync();

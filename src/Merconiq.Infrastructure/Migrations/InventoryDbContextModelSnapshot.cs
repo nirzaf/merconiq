@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261214174739_AddLedgerCashDecisions";
+        public override string LastMigrationId => "20261214204731_BindCashDecisionRequests";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -3796,6 +3796,9 @@ namespace Merconiq.Infrastructure.Migrations
                     b.Property<long?>("SupersedesDecisionId")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid?>("RequestId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("TenantId")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -3818,6 +3821,10 @@ namespace Merconiq.Infrastructure.Migrations
                     b.HasIndex(new[] { "SupersedesDecisionId" }, "UX_LedgerCashDecision_Successor")
                         .IsUnique()
                         .HasFilter("\"SupersedesDecisionId\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "TenantId", "CompanyId", "ActorId", "RequestId" }, "UX_LedgerCashDecision_Request")
+                        .IsUnique()
+                        .HasFilter("\"RequestId\" IS NOT NULL");
 
                     b.ToTable("LedgerCashDecisions", t =>
                         {
