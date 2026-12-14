@@ -1,0 +1,24 @@
+<Project Sdk="NetWasm.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-netwasm</TargetFramework>
+    <!-- A browser app: JavaScript calls the [JSExport] methods in Program.cs. -->
+    <OutputType>JsModule</OutputType>
+    <NetWasmJavaScriptHosts>page</NetWasmJavaScriptHosts>
+    <!-- NetWasmGC: faster allocation and collection than the default Compact collector, for about 1.6 KB more
+         download (Brotli). Remove this line to keep Compact. -->
+    <NetWasmGarbageCollector>NetWasm</NetWasmGarbageCollector>
+    <!-- No type-names sidecar: the app does not read type names, so Release skips that download. -->
+    <NetWasmTypeNames>false</NetWasmTypeNames>
+    <RootNamespace>Merconiq.Client</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>15.0</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Brings NetWasm.UI, the .nwui template compiler and the nwui.dom browser module. -->
+    <PackageReference Include="NwUi.Browser" Version="0.21.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Published at the site root: wwwroot\index.html becomes /index.html. -->
+    <Content Include="wwwroot\**" CopyToPublishDirectory="PreserveNewest" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

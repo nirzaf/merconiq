@@ -1,0 +1,37 @@
+<section class="catalogue" aria-labelledby="catalogue-title">
+    <h1 id="catalogue-title">Item catalogue</h1>
+    <p>Read-only NetWasm evaluation</p>
+    @if (items.Loading) {
+        <p role="status">Loading items…</p>
+    } else if (items.Error != null) {
+        <p role="alert">@(items.Error is InvalidOperationException ? items.Error!.Message : "Items could not be loaded. Try again.")</p>
+    } else if (items.Latest != null && items.Latest.Items.Length == 0) {
+        <p role="status">No items found.</p>
+    } else if (items.Latest != null) {
+        <table>
+            <caption>Items for the current workspace</caption>
+            <thead><tr><th scope="col">Item code</th><th scope="col">Description</th></tr></thead>
+            <tbody>
+                @foreach (var item in items.Latest?.Items ?? []) {
+                    <tr><td>@item.ItemCode</td><td>@item.Description</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    <nav aria-label="Catalogue pagination">
+        <button disabled="@(items.Loading || page.Value <= 1)" @onclick="() => page.Value--">Previous</button>
+        <span role="status">Page @(page.Value)</span>
+        <button disabled="@(items.Loading || items.Error != null || items.Latest == null || (long)page.Value * items.Latest.PageSize >= items.Latest.TotalCount)" @onclick="() => page.Value++">Next</button>
+        <button disabled="@items.Loading" @onclick="() => items.Refetch()">Retry</button>
+    </nav>
+</section>
+
+@using System
+@inject CatalogueApi Api
+
+@code {
+    private readonly Signal<int> page = new(1);
+    private Resource<CatalogueResult> items = null!;
+
+    partial void OnInit() => items = Resource.Create<int, CatalogueResult>(() => (int?)page.Value, Api.GetPageAsync);
+}

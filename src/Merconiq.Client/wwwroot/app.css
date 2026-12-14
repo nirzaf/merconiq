@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+body { margin: 0; }
+.catalogue { margin: 2rem auto; max-inline-size: 64rem; padding-inline: 1rem; }
+.catalogue table { width: 100%; border-collapse: collapse; }
+.catalogue th, .catalogue td { padding: .5rem; border-block-end: 1px solid GrayText; text-align: start; }
+.catalogue nav { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-block: 1rem; }
+.catalogue button { padding: .5em 1em; font: inherit; }
+.catalogue button:focus-visible { outline: .2rem solid Highlight; outline-offset: .15rem; }
