@@ -132,6 +132,8 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<JournalLine> JournalLines { get; set; } = null!;
 
     /// <summary>Company posting-policy role-to-account mappings.</summary>
+    public DbSet<LedgerCashScope> LedgerCashScopes { get; set; } = null!;
+    public DbSet<LedgerCashScopeAccount> LedgerCashScopeAccounts { get; set; } = null!;
     public DbSet<CompanyAccountMapping> CompanyAccountMappings { get; set; } = null!;
 
     /// <summary>Posted, immutable goods receipts against approved purchase orders.</summary>
@@ -2208,6 +2210,34 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
                 .WithMany()
                 .HasForeignKey(line => new { line.CompanyId, line.TenantId })
                 .HasPrincipalKey(company => new { company.Id, company.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LedgerCashScope>(entity =>
+        {
+            entity.HasQueryFilter(scope => scope.TenantId == CurrentTenantId);
+            entity.Property(scope => scope.TenantId).HasMaxLength(64).IsRequired();
+            entity.ToTable(table => table.HasCheckConstraint("CK_LedgerCashScope_EffectiveDates",
+                "\"EffectiveFrom\" <= \"EffectiveThrough\""));
+            entity.HasIndex(scope => new { scope.TenantId, scope.CompanyId, scope.EffectiveFrom });
+            entity.HasOne<Company>().WithMany()
+                .HasForeignKey(scope => new { scope.CompanyId, scope.TenantId })
+                .HasPrincipalKey(company => new { company.Id, company.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LedgerCashScopeAccount>(entity =>
+        {
+            entity.HasQueryFilter(account => account.TenantId == CurrentTenantId);
+            entity.Property(account => account.TenantId).HasMaxLength(64).IsRequired();
+            entity.HasKey(account => new { account.LedgerCashScopeId, account.CompanyId, account.TenantId, account.ChartOfAccountId });
+            entity.HasOne<LedgerCashScope>().WithMany()
+                .HasForeignKey(account => new { account.LedgerCashScopeId, account.CompanyId, account.TenantId })
+                .HasPrincipalKey(scope => new { scope.Id, scope.CompanyId, scope.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ChartOfAccount>().WithMany()
+                .HasForeignKey(account => new { account.ChartOfAccountId, account.CompanyId, account.TenantId })
+                .HasPrincipalKey(account => new { account.Id, account.CompanyId, account.TenantId })
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

@@ -13,11 +13,13 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
+        public override string LastMigrationId => "20261214164719_AddLedgerCashScopes";
+
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "11.0.1")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -3753,6 +3755,65 @@ namespace Merconiq.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("CK_LeaveRequests_Range", "\"EndDate\" >= \"StartDate\" AND \"Days\" > 0");
                         });
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerCashScope", b =>
+                {
+                    var id = b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("EffectiveThrough")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("IsPublished")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "TenantId");
+
+                    b.HasIndex("TenantId", "CompanyId", "EffectiveFrom");
+
+                    b.ToTable("LedgerCashScopes", t =>
+                        {
+                            t.HasCheckConstraint("CK_LedgerCashScope_EffectiveDates", "\"EffectiveFrom\" <= \"EffectiveThrough\"");
+                        });
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerCashScopeAccount", b =>
+                {
+                    b.Property<int>("LedgerCashScopeId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TenantId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("ChartOfAccountId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LedgerCashScopeId", "CompanyId", "TenantId", "ChartOfAccountId");
+
+                    b.HasIndex("ChartOfAccountId", "CompanyId", "TenantId");
+
+                    b.ToTable("LedgerCashScopeAccounts");
                 });
 
             modelBuilder.Entity("Merconiq.Core.Entities.Location", b =>
@@ -9768,6 +9829,33 @@ namespace Merconiq.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerCashScope", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerCashScopeAccount", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("ChartOfAccountId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.LedgerCashScope", null)
+                        .WithMany()
+                        .HasForeignKey("LedgerCashScopeId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Merconiq.Core.Entities.Location", b =>
