@@ -29,3 +29,55 @@ body {
 .form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
   text-align: start;
 }
+
+.cash-flow-filters, .cash-flow-balances {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-block: 1rem;
+}
+
+.cash-flow-filters {
+    align-items: end;
+}
+
+.cash-flow-filters label, .cash-flow-filters input, .cash-flow-filters select {
+    display: block;
+}
+
+.cash-flow-filters input, .cash-flow-filters select {
+    min-height: 2.5rem;
+    max-width: min(20rem, 78vw);
+    padding: .25rem .5rem;
+    color: inherit;
+    background-color: var(--mud-palette-surface);
+    border: 1px solid var(--mud-palette-lines-inputs);
+    border-radius: .25rem;
+}
+
+.cash-flow-balances dd {
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+.cash-flow-table {
+    overflow-x: auto;
+}
+
+.cash-flow-table table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.cash-flow-table caption, .cash-flow-table th, .cash-flow-table td {
+    text-align: end;
+    padding: .5rem;
+}
+
+.cash-flow-table caption, .cash-flow-table th:first-child {
+    text-align: start;
+}
+
+.cash-flow-table tr {
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}

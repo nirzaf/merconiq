@@ -19,6 +19,7 @@
     <AuthorizeView Policy="@CapabilityPolicies.View">
         <Authorized>
             <MudNavLink Href="/Organization/Companies" Icon="@Icons.Material.Filled.AccountBalance">@L["Organization"]</MudNavLink>
+            <MudNavLink Href="/Finance/ReviewedCashFlow" Icon="@Icons.Material.Filled.Assessment">Reviewed cash flow</MudNavLink>
         </Authorized>
     </AuthorizeView>
     <AuthorizeView Roles="Admin">

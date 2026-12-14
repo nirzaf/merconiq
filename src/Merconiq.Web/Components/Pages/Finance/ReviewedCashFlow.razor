@@ -1,0 +1,240 @@
+@page "/Finance/ReviewedCashFlow"
+@using Merconiq.Core.Services
+@using Merconiq.Infrastructure.Services
+@using Merconiq.Web.Security
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Policy = CapabilityPolicies.View)]
+@implements IDisposable
+@inject ITenantContext TenantContext
+@inject IServiceScopeFactory ScopeFactory
+@inject ILogger<ReviewedCashFlow> Logger
+
+<PageTitle>Reviewed cash flow</PageTitle>
+<h1>Reviewed cash flow</h1>
+<p>See how posted cash moved within one published cash-account scope. Amounts without a recorded classification stay visible.</p>
+
+@if (_loadingCompanies)
+{
+    <p role="status">Loading accessible companies…</p>
+}
+else if (_companies.Count > 0)
+{
+    <form class="cash-flow-filters" @onsubmit="LoadReportAsync" @onsubmit:preventDefault>
+        <div>
+            <label for="cash-company">Company</label>
+            <select id="cash-company" @bind="_companyId" @bind:after="ClearReport" disabled="@(!_interactive || _loadingReport)">
+                <option value="0">Choose a company</option>
+                @foreach (var company in _companies)
+                {
+                    <option value="@company.Id">@company.Code · @company.LegalName</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label for="cash-from">From date</label>
+            <input id="cash-from" type="date" @bind="_from" @bind:after="ClearReport" disabled="@(!_interactive || _loadingReport)" required />
+        </div>
+        <div>
+            <label for="cash-to">Through date</label>
+            <input id="cash-to" type="date" @bind="_through" @bind:after="ClearReport" disabled="@(!_interactive || _loadingReport)" required />
+        </div>
+        <button type="submit" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary"
+                disabled="@(!_interactive || _loadingReport || _companyId == 0)">Load report</button>
+    </form>
+}
+else if (_message is null)
+{
+    <p role="status">No companies are available to your account.</p>
+}
+
+@if (_loadingReport)
+{
+    <p role="status">Loading reviewed cash flow…</p>
+}
+@if (_message is not null)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-4">@_message</MudAlert>
+}
+@if (_report is { } snapshot && _reportedCompany is { } selected)
+{
+    var result = snapshot.Classifications;
+    var ledger = result.Reconciliation;
+    <section aria-labelledby="cash-summary" class="mt-6">
+        <h2 id="cash-summary">@selected.LegalName: @ledger.FromDate.ToString("d") to @ledger.ToDate.ToString("d")</h2>
+        <p>Company currency: @selected.BaseCurrency. Published scope revision: @snapshot.ScopeRevisionId.</p>
+        <p>Review decisions recorded through @snapshot.ReviewCutoff.UtcDateTime.ToString("u", CultureInfo.InvariantCulture).
+            This cutoff applies to reviews, not the posting history.</p>
+        @if (!result.IsFullyClassified)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">Some cash movements are unclassified. The totals include them, but the breakdown is not final.</MudAlert>
+        }
+        <dl class="cash-flow-balances">
+            <div><dt>Opening cash</dt><dd>@Amount(ledger.OpeningBalance)</dd></div>
+            <div><dt>Net movement</dt><dd>@Amount(ledger.NetMovement)</dd></div>
+            <div><dt>Closing cash</dt><dd>@Amount(ledger.ClosingBalance)</dd></div>
+        </dl>
+        <div class="cash-flow-table" role="region" aria-label="Cash movement breakdown" tabindex="0">
+            <table>
+                <caption>Gross cash movements in @selected.BaseCurrency</caption>
+                <thead><tr><th scope="col">Category</th><th scope="col">Receipts</th><th scope="col">Payments</th><th scope="col">Net</th></tr></thead>
+                <tbody>
+                    @foreach (var row in Rows(result))
+                    {
+                        <tr><th scope="row">@row.Label</th><td>@Amount(row.Gross.Receipts)</td><td>@Amount(row.Gross.Payments)</td><td>@Amount(row.Gross.Net)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p>Excluded internal transfers: @Amount(result.InternalTransfers.Receipts) received,
+            @Amount(result.InternalTransfers.Payments) paid. These do not change net cash.</p>
+    </section>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<Company> _companies = [];
+    private int _companyId;
+    private DateOnly? _from;
+    private DateOnly? _through;
+    private ReviewedLedgerCashSnapshot? _report;
+    private Company? _reportedCompany;
+    private string? _message;
+    private bool _loadingCompanies = true;
+    private bool _loadingReport;
+    private bool _disposed;
+    private bool _interactive;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _interactive = true;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        _from = new DateOnly(today.Year, today.Month, 1);
+        _through = today;
+        var cancellation = _lifetime.Token;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            await using var scope = CreateTenantScope();
+            var services = scope.ServiceProvider;
+            var ids = await services.GetRequiredService<ICurrentUserAuthorization>()
+                .GetAccessibleCompanyIdsAsync(user, CompanyCapability.View, cancellation);
+            var companies = ids.Count == 0 ? [] : await services.GetRequiredService<IOrganizationService>()
+                .GetCompaniesAsync(accessibleCompanyIds: ids.ToArray());
+            if (!_disposed)
+                _companies = companies;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load company choices for reviewed cash flow");
+            if (!_disposed)
+                _message = "Company choices could not be loaded. Refresh and try again.";
+        }
+        finally
+        {
+            _loadingCompanies = false;
+        }
+    }
+
+    private async Task LoadReportAsync()
+    {
+        if (_disposed || !_interactive || _loadingReport)
+            return;
+
+        ClearReport();
+        if (_from is not { } from || _through is not { } through || from == default || from > through)
+        {
+            _message = "Choose a valid period. The from date must not be after the through date.";
+            return;
+        }
+
+        var company = _companies.SingleOrDefault(c => c.Id == _companyId);
+        if (company is null)
+            return;
+
+        _loadingReport = true;
+        var cancellation = _lifetime.Token;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            await using var scope = CreateTenantScope();
+            var services = scope.ServiceProvider;
+            var authorization = services.GetRequiredService<ICurrentUserAuthorization>();
+            if (!await authorization.CanAccessCompanyAsync(user, company.Id, CompanyCapability.View))
+            {
+                if (!_disposed)
+                    _message = "You no longer have access to this company.";
+                return;
+            }
+
+            var snapshot = await services.GetRequiredService<BankingFeedService>()
+                .ReadReviewedLedgerCashAsync(company.Id, from, through, DateTimeOffset.UtcNow, cancellation);
+            if (!_disposed && !await authorization.CanAccessCompanyAsync(user, company.Id, CompanyCapability.View))
+            {
+                if (!_disposed)
+                    _message = "You no longer have access to this company.";
+                return;
+            }
+
+            if (!_disposed)
+            {
+                _reportedCompany = company;
+                _report = snapshot;
+            }
+        }
+        catch (ReviewedCashScopeUnavailableException)
+        {
+            if (!_disposed)
+                _message = "Choose dates covered by one published cash-account scope.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load the reviewed cash flow report");
+            if (!_disposed)
+                _message = "The report could not be loaded. Try again.";
+        }
+        finally
+        {
+            _loadingReport = false;
+        }
+    }
+
+    private AsyncServiceScope CreateTenantScope()
+    {
+        var tenantId = TenantContext.TenantId;
+        var scope = ScopeFactory.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ITenantContext>().SetTenant(tenantId);
+        return scope;
+    }
+
+    private void ClearReport()
+    {
+        _report = null;
+        _reportedCompany = null;
+        _message = null;
+    }
+
+    private static string Amount(decimal amount) => amount.ToString("G29", CultureInfo.CurrentCulture);
+
+    private static (string Label, LedgerCashGross Gross)[] Rows(LedgerCashClassificationResult result) =>
+        [("Operating", result.Operating), ("Investing", result.Investing), ("Financing", result.Financing),
+            ("Unclassified", result.Unclassified)];
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

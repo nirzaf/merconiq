@@ -167,3 +167,10 @@ missing/closed-period rejection and authorized reopen, group/foreign-account rej
 conflicting-payload conflict, concurrent duplicate action producing exactly one journal, single source-linked
 reversal with re-reversal blocked, independently calculated trial-balance fixture, append-only enforcement,
 fault injection after the journal insert rolling back all effects, and tenant isolation.
+
+
+## Reviewed cash flow
+
+Open **Reviewed cash flow**, choose a company you can view, enter an inclusive date range, and select **Load report**. One published cash-account scope must cover the entire range. The screen shows opening and closing cash, net change, and separate receipts and payments for operating, investing, financing, and unclassified activity. It also lists internal cash transfers separately, outside net cash movement.
+
+A report may include unclassified cash: the total still reconciles, but the category breakdown is not final. The screen uses review decisions recorded by the displayed UTC cutoff. This is not a reconstruction of the ledger as it existed at that time. This read-only screen does not publish a scope or approve a decision and does not replace the existing cash-flow estimate or provide an indirect statement.

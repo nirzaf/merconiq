@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Read-only Reviewed cash flow screen for authorized companies. Separates classified and unclassified gross movements, shows reconciled balances and excludes internal transfers from cash movement.
+
 - Double-entry general ledger posting kernel with fiscal years, periods, account roles, and company-scoped mappings.
 - Procure-to-Pay (P2P) workflow: goods receipts, purchase invoices, and payment allocations.
 - Order-to-Cash (O2C) workflow: sales orders, delivery notes, and sales invoices.
