@@ -9,6 +9,7 @@
     <NetWasmGarbageCollector>NetWasm</NetWasmGarbageCollector>
     <!-- No type-names sidecar: the app does not read type names, so Release skips that download. -->
     <NetWasmTypeNames>false</NetWasmTypeNames>
+    <NetWasmUIPreloadUrlPrefix>/preview/assets/</NetWasmUIPreloadUrlPrefix>
     <RootNamespace>Merconiq.Client</RootNamespace>
     <Nullable>enable</Nullable>
     <LangVersion>15.0</LangVersion>
