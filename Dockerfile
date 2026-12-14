@@ -1,5 +1,5 @@
 # === Build Stage ===
-FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS sdk
 WORKDIR /src
 
 # Copy solution and project files for layer caching
@@ -7,21 +7,21 @@ COPY Merconiq.sln global.json ./
 COPY src/Merconiq.Web/Merconiq.Web.csproj src/Merconiq.Web/
 COPY src/Merconiq.Core/Merconiq.Core.csproj src/Merconiq.Core/
 COPY src/Merconiq.Infrastructure/Merconiq.Infrastructure.csproj src/Merconiq.Infrastructure/
+
+FROM sdk AS forecast-tests
 COPY tests/Merconiq.Tests/Merconiq.Tests.csproj tests/Merconiq.Tests/
-
-# Restore the production web graph and the forecast verification graph.
-RUN dotnet restore src/Merconiq.Web/Merconiq.Web.csproj
 RUN dotnet restore tests/Merconiq.Tests/Merconiq.Tests.csproj
-
-# Copy remaining source
 COPY . .
-
-# Verify the deployment-compatible forecast implementation inside the Linux build
-# container before producing the runtime image. This prevents a green image build
-# from masking a platform-specific forecast regression.
 RUN dotnet test tests/Merconiq.Tests/Merconiq.Tests.csproj \
     --configuration Release --no-restore \
-    --filter "FullyQualifiedName~DemandForecastServiceTests"
+    --filter "FullyQualifiedName~DemandForecastServiceTests" \
+    --logger "trx;LogFileName=forecast.trx" --results-directory /tmp/forecast-results \
+    && grep -Eq '<Counters[^>]* passed="[1-9][0-9]*"' /tmp/forecast-results/forecast.trx \
+    && grep -Eq '<Counters[^>]* failed="0"[^>]* notExecuted="0"' /tmp/forecast-results/forecast.trx
+
+FROM sdk AS build
+RUN dotnet restore src/Merconiq.Web/Merconiq.Web.csproj
+COPY . .
 
 # Publish the web app
 WORKDIR /src/src/Merconiq.Web
