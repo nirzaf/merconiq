@@ -102,3 +102,5 @@ an unkeyed legacy decision chain. Missing, withdrawn or unverified classificatio
 remain visible as gross unclassified receipts and payments. The review cutoff is
 not a historical journal snapshot. The read-only company statements API exposes these totals to authorized viewers.
 The existing report and browser workflow remain unchanged.
+
+For future reviewer workflows, `ReadCashLineReviewEvidenceAsync` reads one exact posted line in a published scope and distinguishes an internal transfer from an unreviewed, classified, withdrawn, or legacy-history line. This internal lookup does not grant access, expose review notes, or provide a review screen or command.

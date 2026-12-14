@@ -228,6 +228,97 @@ public sealed class BankingFeedService(
         return result ?? throw new InvalidOperationException("No classified cash snapshot was returned.");
     }
 
+    /// <summary>
+    /// Reads one posted cash line and its current review state from a published company scope.
+    /// This data-layer method does not authorize the caller, expose review notes, or write a decision.
+    /// </summary>
+    public async Task<CashLineReviewEvidence?> ReadCashLineReviewEvidenceAsync(
+        int companyId, int scopeRevisionId, int journalLineId, CancellationToken cancellationToken = default)
+    {
+        if (companyId <= 0 || scopeRevisionId <= 0 || journalLineId <= 0)
+            throw new ArgumentException("A company, published scope, and posted journal line are required.");
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("Cash review evidence requires PostgreSQL.");
+
+        CashLineReviewEvidence? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var scope = await context.LedgerCashScopes.AsNoTracking().SingleOrDefaultAsync(scope =>
+                scope.Id == scopeRevisionId && scope.CompanyId == companyId && scope.IsPublished, cancellationToken);
+            if (scope is null)
+                return;
+
+            var accounts = context.LedgerCashScopeAccounts.AsNoTracking()
+                .Where(account => account.CompanyId == companyId && account.LedgerCashScopeId == scopeRevisionId)
+                .Select(account => account.ChartOfAccountId);
+            var cashLines = context.JournalLines.AsNoTracking().Where(line =>
+                line.CompanyId == companyId && line.JournalEntry.CompanyId == companyId &&
+                line.JournalEntry.PostingDate >= scope.EffectiveFrom && line.JournalEntry.PostingDate <= scope.EffectiveThrough &&
+                accounts.Contains(line.ChartOfAccountId));
+            var evidence = await cashLines.Where(line => line.Id == journalLineId)
+                .Select(line => new
+                {
+                    line.JournalEntryId,
+                    line.JournalEntry.PostingDate,
+                    line.JournalEntry.ReversalOfJournalEntryId,
+                    line.ChartOfAccountId,
+                    line.Debit,
+                    line.Credit,
+                    JournalDebit = line.JournalEntry.TotalDebit,
+                    JournalCredit = line.JournalEntry.TotalCredit,
+                    CashDebit = cashLines.Where(other => other.JournalEntryId == line.JournalEntryId).Sum(other => other.Debit),
+                    CashCredit = cashLines.Where(other => other.JournalEntryId == line.JournalEntryId).Sum(other => other.Credit)
+                }).SingleOrDefaultAsync(cancellationToken);
+            if (evidence is null)
+                return;
+
+            var movement = new LedgerCashJournalMovement(evidence.JournalEntryId, evidence.PostingDate,
+                evidence.ReversalOfJournalEntryId, evidence.CashDebit, evidence.CashCredit,
+                evidence.JournalDebit, evidence.JournalCredit);
+            result = new CashLineReviewEvidence(companyId, scopeRevisionId, journalLineId, movement.JournalEntryId,
+                movement.PostingDate, movement.ReversalOfJournalEntryId, evidence.ChartOfAccountId,
+                evidence.Debit, evidence.Credit, CashLineReviewState.Unreviewed, null, null);
+            if (movement.IsEntirelyWithinCashScope)
+            {
+                result = result with { State = CashLineReviewState.InternalTransfer };
+                return;
+            }
+
+            var history = await context.LedgerCashDecisions.AsNoTracking().Where(decision =>
+                    decision.CompanyId == companyId && decision.LedgerCashScopeId == scopeRevisionId &&
+                    decision.JournalLineId == journalLineId)
+                .OrderBy(decision => decision.RecordedAt).ThenBy(decision => decision.Id)
+                .Select(decision => new
+                {
+                    decision.RequestId,
+                    Review = new LedgerCashReviewDecision(decision.Id, decision.TenantId, decision.CompanyId,
+                        decision.LedgerCashScopeId, decision.JournalLineId, decision.SupersedesDecisionId,
+                        decision.RecordedAt, decision.Category)
+                }).ToArrayAsync(cancellationToken);
+            if (history.Any(fact => fact.RequestId is null || fact.RequestId == Guid.Empty))
+            {
+                result = result with { State = CashLineReviewState.LegacyHistory };
+                return;
+            }
+            if (history.Length == 0)
+                return;
+
+            // Reuse the summary's chain validator. A withdrawal stays a durable predecessor, even
+            // though it contributes no classification to the published report.
+            var revision = new LedgerCashScopeRevision(scopeRevisionId, context.CurrentTenantId, companyId,
+                scope.EffectiveFrom, scope.EffectiveThrough, [evidence.ChartOfAccountId]);
+            var assignment = LedgerCashReviewHistory.ResolveAsOf(revision, DateTimeOffset.MaxValue,
+                history.Select(fact => fact.Review).ToArray()).SingleOrDefault();
+            result = result with
+            {
+                State = assignment is null ? CashLineReviewState.Withdrawn : CashLineReviewState.Classified,
+                Category = assignment?.Category,
+                CurrentDecisionId = history[^1].Review.DecisionId
+            };
+        }, cancellationToken);
+        return result;
+    }
+
     private static int[] ValidateCashScope(
         int companyId, DateOnly fromDate, DateOnly toDate, IReadOnlyCollection<int> accountIds)
     {
@@ -301,3 +392,19 @@ public sealed record ReviewedLedgerCashSnapshot(
 /// <summary>No unambiguous sealed account scope covers the requested window.</summary>
 public sealed class ReviewedCashScopeUnavailableException()
     : InvalidOperationException("Exactly one published cash scope must cover the reporting period.");
+
+
+public enum CashLineReviewState
+{
+    Unreviewed,
+    Classified,
+    Withdrawn,
+    InternalTransfer,
+    LegacyHistory
+}
+
+/// <summary>One exact posted cash line, without private review notes or reviewer identity.</summary>
+public sealed record CashLineReviewEvidence(
+    int CompanyId, int ScopeRevisionId, int JournalLineId, int JournalEntryId, DateOnly PostingDate,
+    int? ReversalOfJournalEntryId, int AccountId, decimal Debit, decimal Credit,
+    CashLineReviewState State, LedgerCashCategory? Category, long? CurrentDecisionId);

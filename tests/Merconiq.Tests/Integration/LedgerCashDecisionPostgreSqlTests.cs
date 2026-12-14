@@ -264,6 +264,110 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
     }
 
     [PostgreSqlFact]
+    public async Task ExactCashLineLookupDistinguishesTransferIneligibleAndLegacyEvidence()
+    {
+        var f = await Seed();
+        var other = await Seed();
+        await Add(f, f.External, LedgerCashCategory.Operating);
+        await using var db = fixture.CreateContext(f.Tenant);
+        var service = new BankingFeedService(db, NullLogger<BankingFeedService>.Instance);
+
+        var legacy = await service.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, f.External);
+        Assert.NotNull(legacy);
+        Assert.Equal(CashLineReviewState.LegacyHistory, legacy.State);
+        Assert.Null(legacy.CurrentDecisionId);
+        Assert.Null(legacy.Category);
+        var unreviewed = await service.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, f.SecondExternal);
+        Assert.NotNull(unreviewed);
+        Assert.Equal(CashLineReviewState.Unreviewed, unreviewed.State);
+        Assert.Equal(10m, unreviewed.Debit);
+        Assert.Equal(0m, unreviewed.Credit);
+        Assert.Equal(From, unreviewed.PostingDate);
+        var transfer = await service.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, f.Internal);
+        Assert.NotNull(transfer);
+        Assert.Equal(CashLineReviewState.InternalTransfer, transfer.State);
+        Assert.Null(transfer.Category);
+
+        Assert.Null(await service.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, f.NonCash));
+        Assert.Null(await service.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, f.Later));
+        Assert.Null(await service.ReadCashLineReviewEvidenceAsync(other.Company, f.Scope, f.External));
+        Assert.Null(await service.ReadCashLineReviewEvidenceAsync(f.Company, other.Scope, f.External));
+        Assert.Null(await service.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, other.External));
+        Assert.Null(await service.ReadCashLineReviewEvidenceAsync(other.Company, other.Scope, other.External));
+    }
+
+    [PostgreSqlFact]
+    public async Task ExactCashLineLookupDoesNotExcludeOffsettingCashLegsInACompoundJournal()
+    {
+        var f = await Seed();
+        await using var db = fixture.CreateContext(f.Tenant);
+        int liability = await db.ChartOfAccounts.Where(a => a.CompanyId == f.Company &&
+            a.AccountClass == AccountClass.Liability).Select(a => a.Id).SingleAsync();
+        var compound = new JournalEntry
+        {
+            CompanyId = f.Company, JournalNumber = "COMPOUND", PostingDate = From, CurrencyCode = "USD",
+            SourceDocumentType = "SyntheticFixture", SourceDocumentId = "COMPOUND", SourceAction = "Post",
+            RequestHash = "COMPOUND", TotalDebit = 80m, TotalCredit = 80m, PostedAtUtc = DateTime.UtcNow,
+            PostedBy = FixtureActor
+        };
+        var receipt = Line(f.Bank, 1, 40m, 0m);
+        var payment = Line(f.Till, 2, 0m, 40m);
+        compound.Lines.Add(receipt);
+        compound.Lines.Add(payment);
+        compound.Lines.Add(Line(liability, 3, 40m, 0m));
+        compound.Lines.Add(Line(liability, 4, 0m, 40m));
+        db.Add(compound);
+        await db.SaveChangesAsync();
+        var reader = new BankingFeedService(db, NullLogger<BankingFeedService>.Instance);
+        var scopedReceipt = await reader.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, receipt.Id);
+        var scopedPayment = await reader.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, payment.Id);
+        Assert.NotNull(scopedReceipt);
+        Assert.NotNull(scopedPayment);
+        Assert.Equal(CashLineReviewState.Unreviewed, scopedReceipt.State);
+        Assert.Equal(CashLineReviewState.Unreviewed, scopedPayment.State);
+        Assert.Equal(40m, scopedReceipt.Debit);
+        Assert.Equal(40m, scopedPayment.Credit);
+
+        JournalLine Line(int accountId, int number, decimal debit, decimal credit) => new()
+        {
+            CompanyId = f.Company, ChartOfAccountId = accountId, LineNumber = number, Debit = debit,
+            Credit = credit, AccountCodeSnapshot = "Synthetic", AccountNameSnapshot = "Synthetic"
+        };
+    }
+
+    [PostgreSqlFact]
+    public async Task ExactCashLineLookupUsesOneSnapshotAndRetainsWithdrawnPredecessor()
+    {
+        var f = await Seed();
+        var principal = await SeedClassifier(f);
+        await using var provider = WriterProvider();
+        var writer = Writer(provider, f.Tenant);
+        var original = await writer.RecordAsync(principal, f.Company, f.Scope, f.External,
+            Guid.NewGuid(), null, LedgerCashCategory.Operating, "Synthetic initial review");
+        long withdrawal = 0;
+        var interceptor = new AfterScopeRead(async () =>
+        {
+            withdrawal = await writer.RecordAsync(principal, f.Company, f.Scope, f.External,
+                Guid.NewGuid(), original, null, "Synthetic review withdrawal");
+        });
+        await using var db = fixture.CreateContext(f.Tenant, null, interceptor);
+        var reader = new BankingFeedService(db, NullLogger<BankingFeedService>.Instance);
+        var before = await reader.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, f.External);
+        Assert.Equal(1, interceptor.Invocations);
+        Assert.True(withdrawal > original);
+        Assert.NotNull(before);
+        Assert.Equal(CashLineReviewState.Classified, before.State);
+        Assert.Equal(LedgerCashCategory.Operating, before.Category);
+        Assert.Equal(original, before.CurrentDecisionId);
+
+        var after = await reader.ReadCashLineReviewEvidenceAsync(f.Company, f.Scope, f.External);
+        Assert.NotNull(after);
+        Assert.Equal(CashLineReviewState.Withdrawn, after.State);
+        Assert.Null(after.Category);
+        Assert.Equal(withdrawal, after.CurrentDecisionId);
+    }
+
+    [PostgreSqlFact]
     public async Task ReviewedCashApiChecksExactCompanyViewBeforeReadingAndDisclosesGrossUnclassified()
     {
         var f = await Seed();
