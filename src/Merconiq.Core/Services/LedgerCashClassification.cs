@@ -38,6 +38,26 @@ public sealed record LedgerCashClassificationResult(
 /// This calculator grants no approval, infers no reversal linkage and persists nothing.</summary>
 public static class LedgerCashClassification
 {
+    /// <summary>Applies the approved review state recorded by the cutoff to the supplied ledger snapshot.
+    /// The trusted reader must supply full decision chains for lines in that snapshot only.
+    /// The cutoff applies to reviews, not to the time at which the ledger snapshot was taken.</summary>
+    public static LedgerCashClassificationResult CalculateReviewedAsOf(
+        LedgerCashEvidence evidence, LedgerCashScopeRevision approvedScope, DateTimeOffset reviewCutoff,
+        IReadOnlyCollection<LedgerCashReviewDecision> reviewHistory)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        ArgumentNullException.ThrowIfNull(reviewHistory);
+
+        var cashLines = evidence.JournalMovements.SelectMany(j => j.CashLines)
+            .Select(line => line.JournalLineId).ToHashSet();
+        if (reviewHistory.Any(d => d.RecordedAt <= reviewCutoff && !cashLines.Contains(d.JournalLineId)))
+            throw new ArgumentException("The review history contains a decision outside this ledger snapshot.",
+                nameof(reviewHistory));
+
+        return CalculateReviewed(evidence, approvedScope,
+            LedgerCashReviewHistory.ResolveAsOf(approvedScope, reviewCutoff, reviewHistory));
+    }
+
     /// <summary>Matches already-approved scope and classifications to one tenant-bound
     /// snapshot. Missing assignments, including reversals, stay unclassified.</summary>
     public static LedgerCashClassificationResult CalculateReviewed(

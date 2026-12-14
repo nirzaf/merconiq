@@ -290,6 +290,38 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
         reversalOnly.JournalMovements.Should().ContainSingle().Which.CashLines
             .Select(line => line.ReversalOfJournalLineId)
             .Should().Equal(originalLines.Select(line => (int?)line.JournalLineId));
+
+        var scope = new LedgerCashScopeRevision(1, tenantId, companyId, saleDate, reversalDate, [cashAccount]);
+        var firstReview = new DateTimeOffset(reversalDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).AddDays(1);
+        var secondReview = firstReview.AddHours(1);
+        LedgerCashReviewDecision[] history =
+        [
+            new(1, tenantId, companyId, scope.RevisionId, originalLines[0].JournalLineId, null, firstReview,
+                LedgerCashCategory.Operating),
+            new(2, tenantId, companyId, scope.RevisionId, originalLines[0].JournalLineId, 1, secondReview,
+                LedgerCashCategory.Financing)
+        ];
+        var earlier = LedgerCashClassification.CalculateReviewedAsOf(detailed, scope, firstReview, history);
+        var later = LedgerCashClassification.CalculateReviewedAsOf(detailed, scope, secondReview, history);
+        earlier.Operating.Should().Be(new LedgerCashGross(60m, 0m));
+        earlier.Financing.Should().Be(default(LedgerCashGross));
+        later.Operating.Should().Be(default(LedgerCashGross));
+        later.Financing.Should().Be(new LedgerCashGross(60m, 0m));
+        later.Unclassified.Should().Be(new LedgerCashGross(60m, 120m));
+        later.IsFullyClassified.Should().BeFalse();
+        later.Reconciliation.Should().BeEquivalentTo(earlier.Reconciliation);
+
+        // Even withdrawn decisions can't mask the fact that their underlying line is outside this report.
+        LedgerCashReviewDecision[] withdrawn =
+        [
+            history[0],
+            history[1] with { Category = null }
+        ];
+        var outsideWindow = () =>
+            LedgerCashClassification.CalculateReviewedAsOf(reversalOnly, scope, secondReview, withdrawn);
+        outsideWindow.Should().Throw<ArgumentException>().Where(e => e.ParamName == "reviewHistory");
+        var onlyReversal = LedgerCashClassification.CalculateReviewedAsOf(reversalOnly, scope, secondReview, []);
+        onlyReversal.Unclassified.Should().Be(new LedgerCashGross(0m, 120m));
     }
 
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);
