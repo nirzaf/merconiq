@@ -47,7 +47,7 @@ jobs:
         run: dotnet build Merconiq.sln --configuration Release --no-restore
 
       - name: Analyze
-        uses: github/codeql-action/analyze@fbfa9f37476c0024508d051f3c34fcca3366b0e2 # v4
+        uses: github/codeql-action/analyze@85fbd84f16fa50e45d9220231f4d97196476e3bf # v4
         with:
           category: /language:csharp
 
