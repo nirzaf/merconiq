@@ -264,6 +264,59 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
     }
 
     [PostgreSqlFact]
+    public async Task ClassifierPreviewRequiresStoredRoleAndExactCompanyGrant()
+    {
+        var f = await Seed();
+        var foreign = await Seed();
+        var principal = await SeedClassifier(f);
+        var roleClaimOnly = await SeedClassifier(f, grantRole: false);
+        await Add(f, f.External, LedgerCashCategory.Operating);
+        await using var provider = WriterProvider();
+        var reviewer = Writer(provider, f.Tenant);
+
+        var legacy = await reviewer.PreviewAsync(principal, f.Company, f.Scope, f.External);
+        Assert.NotNull(legacy);
+        Assert.Equal(CashLineReviewState.LegacyHistory, legacy.State);
+        Assert.Null(legacy.CurrentDecisionId);
+        Assert.Null(await reviewer.PreviewAsync(principal, f.Company, f.Scope, f.NonCash));
+        Assert.Null(await reviewer.PreviewAsync(principal, f.Company, foreign.Scope, foreign.External));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            reviewer.PreviewAsync(roleClaimOnly, f.Company, f.Scope, f.External));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            reviewer.PreviewAsync(principal, foreign.Company, foreign.Scope, foreign.External));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            Writer(provider, foreign.Tenant).PreviewAsync(principal, foreign.Company, foreign.Scope, foreign.External));
+
+        await using var db = fixture.CreateContext(f.Tenant);
+        var actor = principal.FindFirst(WriterOptions.Value.ClaimsIdentity.UserIdClaimType)!.Value;
+        var membership = await db.CompanyMemberships.SingleAsync(m => m.UserId == actor);
+        membership.Capabilities = CompanyCapability.View;
+        await db.SaveChangesAsAsync("fixture");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            reviewer.PreviewAsync(principal, f.Company, f.Scope, f.External));
+        Assert.False(await db.AuditLogs.AnyAsync(log => log.Action == CashDecisionService.AuditAction));
+    }
+
+    [PostgreSqlFact]
+    public async Task ClassifierPreviewDoesNotReturnEvidenceAfterGrantRevokedDuringRead()
+    {
+        var f = await Seed();
+        var principal = await SeedClassifier(f);
+        var actor = principal.FindFirst(WriterOptions.Value.ClaimsIdentity.UserIdClaimType)!.Value;
+        var hook = new AfterScopeRead(async () =>
+        {
+            await using var db = fixture.CreateContext(f.Tenant);
+            var membership = await db.CompanyMemberships.SingleAsync(m => m.UserId == actor);
+            membership.IsActive = false;
+            await db.SaveChangesAsAsync("fixture");
+        });
+        await using var provider = WriterProvider(hook);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            Writer(provider, f.Tenant).PreviewAsync(principal, f.Company, f.Scope, f.External));
+        Assert.Equal(1, hook.Invocations);
+    }
+
+    [PostgreSqlFact]
     public async Task ExactCashLineLookupDistinguishesTransferIneligibleAndLegacyEvidence()
     {
         var f = await Seed();
@@ -448,6 +501,7 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
     private static readonly IOptions<IdentityOptions> WriterOptions = Options.Create(new IdentityOptions());
 
     private ServiceProvider WriterProvider(params IInterceptor[] interceptors) => new ServiceCollection()
+        .AddLogging()
         .AddScoped<ITenantContext, TenantContext>()
         .AddScoped(provider => fixture.CreateContext(
             provider.GetRequiredService<ITenantContext>().TenantId, null, interceptors))

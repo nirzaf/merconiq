@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Internal cash-line review preview requires the stored classifier role and an active company approval grant before and after the evidence read. No customer-facing interface is added.
+
 - Internal cash-line evidence lookup for a published company scope. Distinguishes internal transfers, unresolved lines, active decisions, withdrawals and older untrusted review history without exposing reviewer details.
 
 - Read-only Reviewed cash flow screen for authorized companies. Separates classified and unclassified gross movements, shows reconciled balances and excludes internal transfers from cash movement.

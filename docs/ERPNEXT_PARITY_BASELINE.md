@@ -104,3 +104,5 @@ not a historical journal snapshot. The read-only company statements API exposes 
 The existing report and browser workflow remain unchanged.
 
 For future reviewer workflows, `ReadCashLineReviewEvidenceAsync` reads one exact posted line in a published scope and distinguishes an internal transfer from an unreviewed, classified, withdrawn, or legacy-history line. This internal lookup does not grant access, expose review notes, or provide a review screen or command.
+
+The internal classifier preview checks the stored classifier role and exact-company approval grant before and after its evidence snapshot. A revocation observed after the read prevents evidence from being returned. This adds no reviewer screen, public endpoint, or role provisioning.

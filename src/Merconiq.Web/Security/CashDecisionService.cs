@@ -2,15 +2,17 @@ using System.Security.Claims;
 using System.Text.Json;
 using Merconiq.Core.Entities;
 using Merconiq.Core.Interfaces;
+using Merconiq.Core.Models;
 using Merconiq.Core.Services;
 using Merconiq.Infrastructure.Data;
+using Merconiq.Infrastructure.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Merconiq.Web.Security;
 
-/// <summary>Internal write boundary for historical cash-line review. No public endpoint or role provisioning.</summary>
+/// <summary>Internal boundary for historical cash-line review. No public endpoint or role provisioning.</summary>
 internal sealed class CashDecisionService(
     IServiceScopeFactory scopeFactory,
     ITenantContext requestTenant,
@@ -33,28 +35,9 @@ internal sealed class CashDecisionService(
             (expectedDecisionId is null && category is null))
             throw new ArgumentException("Supply valid decision identifiers, category and reason.");
 
-        var identities = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
-        if (identities.Length != 1 || !requestTenant.IsResolved)
-            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
-        var identity = identities[0];
-        string tenant = requestTenant.TenantId;
-        var claims = identityOptions.Value.ClaimsIdentity;
-        string? actor = GetSingleValue(identity, claims.UserIdClaimType);
-        string? securityStamp = GetSingleValue(identity, claims.SecurityStampClaimType);
-        if (string.IsNullOrEmpty(actor) || string.IsNullOrEmpty(securityStamp) ||
-            !string.Equals(GetSingleValue(identity, "tenant_id"), tenant, StringComparison.Ordinal))
-            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
-
+        var (tenant, actor, securityStamp) = RequireBoundIdentity(principal);
         await using var scope = scopeFactory.CreateAsyncScope();
-        var scopedTenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
-        if (!scopedTenant.IsResolved)
-            scopedTenant.SetTenant(tenant);
-        if (!string.Equals(scopedTenant.TenantId, tenant, StringComparison.Ordinal))
-            throw new UnauthorizedAccessException("The decision scope is not bound to the authenticated tenant.");
-
-        var db = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
-        if (!db.Database.IsNpgsql())
-            throw new InvalidOperationException("Cash classification requires PostgreSQL.");
+        var db = ResolveDatabase(scope.ServiceProvider, tenant);
         var unit = new UnitOfWork(db);
 
         long? resultId = null;
@@ -64,23 +47,8 @@ internal sealed class CashDecisionService(
             // in the same transaction, and hold shared locks until the decision commits.
             await unit.AcquireTenantOperationLockAsync(
                 FormattableString.Invariant($"cash-decision-request:{companyId}:{actor}:{requestId:N}"), cancellationToken);
-            var verified = await db.Database.SqlQuery<string>($"""
-                SELECT u."Id" AS "Value"
-                FROM "AspNetUsers" u
-                JOIN "CompanyMemberships" gm ON gm."TenantId" = u."TenantId" AND gm."UserId" = u."Id"
-                JOIN "Companies" c ON c."TenantId" = gm."TenantId" AND c."Id" = gm."CompanyId"
-                JOIN "AspNetUserRoles" ur ON ur."UserId" = u."Id"
-                JOIN "AspNetRoles" r ON r."Id" = ur."RoleId"
-                WHERE u."TenantId" = {tenant} AND u."Id" = {actor} AND u."SecurityStamp" = {securityStamp}
-                  AND (NOT u."LockoutEnabled" OR u."LockoutEnd" IS NULL OR u."LockoutEnd" <= CURRENT_TIMESTAMP)
-                  AND c."Id" = {companyId} AND c."IsActive" AND gm."IsActive"
-                  AND (gm."Capabilities" & {(int)CompanyCapability.Approve}) = {(int)CompanyCapability.Approve}
-                  AND r."Name" = {ClassifierRole}
-                FOR SHARE OF u, gm, c, ur, r
-                """).ToListAsync(cancellationToken);
-            if (verified.Count != 1)
-                throw new UnauthorizedAccessException("A dedicated classifier role and active company approval grant are required.");
-            var trustedActor = verified[0];
+            var trustedActor = await RequireCurrentGrantAsync(db, tenant, actor, securityStamp,
+                companyId, cancellationToken);
 
             var replay = await FindRequestAsync(db, companyId, trustedActor, requestId, cancellationToken);
             if (replay is not null)
@@ -135,6 +103,81 @@ internal sealed class CashDecisionService(
             existing.LedgerCashScopeId == scopeId && existing.JournalLineId == journalLineId &&
             existing.SupersedesDecisionId == expectedDecisionId && existing.Category == category &&
             string.Equals(existing.Reason, reason, StringComparison.Ordinal);
+    }
+
+    public async Task<CashLineReviewEvidence?> PreviewAsync(
+        ClaimsPrincipal principal, int companyId, int scopeId, int journalLineId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (companyId <= 0 || scopeId <= 0 || journalLineId <= 0)
+            throw new ArgumentException("A company, published scope, and posted journal line are required.");
+
+        var (tenant, actor, securityStamp) = RequireBoundIdentity(principal);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = ResolveDatabase(scope.ServiceProvider, tenant);
+        // The shared authorization query releases its row locks after each statement here.
+        // Do not hold a transaction across the evidence reader's separate repeatable read.
+        await RequireCurrentGrantAsync(db, tenant, actor, securityStamp, companyId, cancellationToken);
+        var banking = new BankingFeedService(db,
+            scope.ServiceProvider.GetRequiredService<ILogger<BankingFeedService>>());
+        var evidence = await banking.ReadCashLineReviewEvidenceAsync(companyId, scopeId, journalLineId, cancellationToken);
+        await RequireCurrentGrantAsync(db, tenant, actor, securityStamp, companyId, cancellationToken);
+        return evidence;
+    }
+
+    private (string Tenant, string Actor, string SecurityStamp) RequireBoundIdentity(ClaimsPrincipal principal)
+    {
+        var identities = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
+        if (identities.Length != 1 || !requestTenant.IsResolved)
+            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
+        var identity = identities[0];
+        string tenant = requestTenant.TenantId;
+        var claims = identityOptions.Value.ClaimsIdentity;
+        string? actor = GetSingleValue(identity, claims.UserIdClaimType);
+        string? securityStamp = GetSingleValue(identity, claims.SecurityStampClaimType);
+        if (string.IsNullOrEmpty(actor) || string.IsNullOrEmpty(securityStamp) ||
+            !string.Equals(GetSingleValue(identity, "tenant_id"), tenant, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
+
+        return (tenant, actor, securityStamp);
+    }
+
+    private static InventoryDbContext ResolveDatabase(IServiceProvider services, string tenant)
+    {
+        var scopedTenant = services.GetRequiredService<ITenantContext>();
+        if (!scopedTenant.IsResolved)
+            scopedTenant.SetTenant(tenant);
+        if (!string.Equals(scopedTenant.TenantId, tenant, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("The review scope is not bound to the authenticated tenant.");
+
+        var db = services.GetRequiredService<InventoryDbContext>();
+        if (!db.Database.IsNpgsql())
+            throw new InvalidOperationException("Cash classification requires PostgreSQL.");
+        return db;
+    }
+
+    private static async Task<string> RequireCurrentGrantAsync(
+        InventoryDbContext db, string tenant, string actor, string securityStamp, int companyId,
+        CancellationToken cancellationToken)
+    {
+        var verified = await db.Database.SqlQuery<string>($"""
+            SELECT u."Id" AS "Value"
+            FROM "AspNetUsers" u
+            JOIN "CompanyMemberships" gm ON gm."TenantId" = u."TenantId" AND gm."UserId" = u."Id"
+            JOIN "Companies" c ON c."TenantId" = gm."TenantId" AND c."Id" = gm."CompanyId"
+            JOIN "AspNetUserRoles" ur ON ur."UserId" = u."Id"
+            JOIN "AspNetRoles" r ON r."Id" = ur."RoleId"
+            WHERE u."TenantId" = {tenant} AND u."Id" = {actor} AND u."SecurityStamp" = {securityStamp}
+              AND (NOT u."LockoutEnabled" OR u."LockoutEnd" IS NULL OR u."LockoutEnd" <= CURRENT_TIMESTAMP)
+              AND c."Id" = {companyId} AND c."IsActive" AND gm."IsActive"
+              AND (gm."Capabilities" & {(int)CompanyCapability.Approve}) = {(int)CompanyCapability.Approve}
+              AND r."Name" = {ClassifierRole}
+            FOR SHARE OF u, gm, c, ur, r
+            """).ToListAsync(cancellationToken);
+        if (verified.Count != 1)
+            throw new UnauthorizedAccessException("A dedicated classifier role and active company approval grant are required.");
+        return verified[0];
     }
 
     private static Task<LedgerCashDecision?> FindRequestAsync(
