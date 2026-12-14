@@ -38,8 +38,10 @@ an existing version tag. Both reject malformed or stale references.
 
 ## Evidence and Pages setup
 
-The CI run uploads the `coverage-report` artifact, including Cobertura data
-and an HTML report. The current coverage gate is 70% line coverage.
+The CI run uploads the `coverage-report` artifact, including test results (TRX),
+Cobertura data and an HTML report. The full test run includes PostgreSQL, and
+CI checks for passing migration evidence and at least 70% line coverage.
+See [pipeline performance evidence](CI_PERFORMANCE.md) for the comparison baseline.
 Use the commit SHA and Actions run to distinguish a passed check from a published
 image. Verify a running deployment separately using [Deployment](DEPLOYMENT.md).
 

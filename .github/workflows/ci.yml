@@ -78,15 +78,12 @@ jobs:
             --verbosity normal \
             --collect:"XPlat Code Coverage" \
             --settings coverlet.runsettings \
-            --results-directory ./coverage
+            --results-directory ./coverage --logger trx
 
-      - name: PostgreSQL integration tests
-        env:
-          RUN_POSTGRES_TESTS: "true"
+      - name: Verify PostgreSQL and migration evidence
         run: |
-          dotnet test tests/Merconiq.Tests/Merconiq.Tests.csproj \
-            --no-build --configuration Release \
-            --verbosity normal --filter "Category=PostgreSQL"
+          python3 -m unittest discover -s scripts -p test_verify_release_test_results.py
+          python3 scripts/verify-release-test-results.py coverage
 
       - name: Install ReportGenerator
         run: |

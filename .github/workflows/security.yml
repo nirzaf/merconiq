@@ -90,6 +90,8 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
           skip-setup-trivy: true
+          # The first scan already populated this job’s local Trivy cache.
+          cache: 'false'
 
       - name: Upload container scan diagnostics
         if: always()
