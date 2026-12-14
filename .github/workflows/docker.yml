@@ -1,6 +1,8 @@
 name: Docker
 
 on:
+  pull_request:
+    branches: [master]
   push:
     branches: [master]
     tags: ["v*"]
@@ -23,24 +25,26 @@ env:
 permissions:
   contents: read
   actions: read
-  packages: write
 
 concurrency:
   group: docker-${{ github.event_name }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
 jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
+  stage-ref:
+    runs-on: ubuntu-24.04
     outputs:
       candidate_sha: ${{ steps.candidate.outputs.candidate_sha }}
-      digest: ${{ steps.build.outputs.digest }}
+      candidate_ref: ${{ steps.candidate.outputs.candidate_ref }}
+      candidate_kind: ${{ steps.candidate.outputs.candidate_kind }}
+      candidate_tag: ${{ steps.candidate.outputs.candidate_tag }}
     steps:
       - name: Checkout workflow revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve exact candidate SHA
         id: candidate
@@ -49,6 +53,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SHA: ${{ github.sha }}
         run: |
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            printf "candidate_sha=%s\ncandidate_kind=branch\n" "$EVENT_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git fetch --force --prune origin \
             '+refs/heads/*:refs/remotes/origin/*' \
             '+refs/tags/*:refs/tags/*'
@@ -60,13 +68,36 @@ jobs:
             --event-sha "$EVENT_SHA" \
             --github-output "$GITHUB_OUTPUT"
 
+
+  stage-image:
+    runs-on: ubuntu-latest
+    outputs:
+      candidate_sha: ${{ steps.candidate.outputs.candidate_sha }}
+      candidate_ref: ${{ steps.candidate.outputs.candidate_ref }}
+      archive_checksum: ${{ steps.archive.outputs.sha256 }}
+      tags: ${{ steps.meta.outputs.tags }}
+      digest: ${{ steps.build.outputs.digest }}
+    needs: stage-ref
+    steps:
+      - name: Accept exact resolved identity
+        id: candidate
+        env:
+          SHA: ${{ needs.stage-ref.outputs.candidate_sha }}
+          REF: ${{ needs.stage-ref.outputs.candidate_ref }}
+          KIND: ${{ needs.stage-ref.outputs.candidate_kind }}
+          TAG: ${{ needs.stage-ref.outputs.candidate_tag }}
+        run: |
+          [[ "$SHA" =~ ^[a-f0-9]{40}$ ]]
+          printf 'candidate_sha=%s\ncandidate_ref=%s\ncandidate_kind=%s\ncandidate_tag=%s\n' "$SHA" "$REF" "$KIND" "$TAG" >> "$GITHUB_OUTPUT"
       - name: Checkout exact candidate
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.candidate.outputs.candidate_sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Revalidate candidate before build
+        if: github.event_name != 'pull_request'
         env:
           CANDIDATE_REF: ${{ steps.candidate.outputs.candidate_ref }}
           CANDIDATE_SHA: ${{ steps.candidate.outputs.candidate_sha }}
@@ -80,25 +111,18 @@ jobs:
           git cat-file -e "$CANDIDATE_SHA^{commit}"
 
       - name: Require successful validation for exact candidate
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_SHA: ${{ steps.candidate.outputs.candidate_sha }}
         run: scripts/wait-for-validated-sha.sh --repository "$GITHUB_REPOSITORY" --sha "$CANDIDATE_SHA"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        if: inputs.dry_run != true
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -116,35 +140,166 @@ jobs:
 
       - name: Build candidate image
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./Dockerfile
-          push: ${{ inputs.dry_run != true }}
+          outputs: type=oci,dest=${{ runner.temp }}/candidate.tar
+          push: false
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
+          # Multi-name OCI exports produce an ambiguous index; apply release aliases only during promotion.
+          tags: ${{ env.IMAGE }}:sha-${{ steps.candidate.outputs.candidate_sha }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
 
-      - name: Expose result
+      - name: Record staged OCI archive checksum
+        id: archive
+        run: echo "sha256=$(sha256sum "$RUNNER_TEMP/candidate.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload staged OCI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: staged-oci-image
+          path: ${{ runner.temp }}/candidate.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  native-forecast:
+    name: Native forecast (${{ matrix.arch }})
+    needs: stage-ref
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64, machine: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64, machine: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.stage-ref.outputs.candidate_sha }}
+          persist-credentials: false
+      - name: Require native host and exact source
+        env:
+          MACHINE: ${{ matrix.machine }}
+          SOURCE: ${{ needs.stage-ref.outputs.candidate_sha }}
+        run: test "$(uname -m)" = "$MACHINE" && test "$(git rev-parse HEAD)" = "$SOURCE"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ./Dockerfile
+          target: forecast-tests
+          platforms: linux/${{ matrix.arch }}
+          push: false
+          no-cache-filters: forecast-tests
+          cache-from: type=gha,scope=forecast-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=forecast-${{ matrix.arch }}
+
+  native-smoke:
+    name: Exact image smoke (${{ matrix.arch }})
+    needs: stage-image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: staged-oci-image
+          path: ${{ runner.temp }}
+      - name: Verify staged archive and smoke the native child image
+        env:
+          EXPECTED_ARCHIVE: ${{ needs.stage-image.outputs.archive_checksum }}
+          EXPECTED_DIGEST: ${{ needs.stage-image.outputs.digest }}
+          EXPECTED_SOURCE: ${{ needs.stage-image.outputs.candidate_sha }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          {
-            if [[ "${{ inputs.dry_run }}" == "true" ]]; then
-              echo "## Docker image dry run"
-              echo "No registry login or push was performed."
-            else
-              echo "## Docker image published"
-            fi
-            echo "Candidate: ${{ steps.candidate.outputs.candidate_sha }}"
-            echo "Immutable image tag: ${{ env.IMAGE }}:sha-${{ steps.candidate.outputs.candidate_sha }}"
-            echo "Source commit: `${GITHUB_SHA}`"
-            echo "Published manifest digest: `${{ steps.build.outputs.digest }}`"
-            echo "Tags:"
-            printf '%s\n' '${{ steps.meta.outputs.json }}' | jq -r '.tags[] | "- " + .'
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          echo "$EXPECTED_ARCHIVE  $RUNNER_TEMP/candidate.tar" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          bash scripts/smoke-release-oci.sh "$RUNNER_TEMP/candidate.tar" "$ARCH" "$EXPECTED_DIGEST" "$EXPECTED_SOURCE"
+
+  prove-digest-preserving-copy:
+    name: Prove OCI promotion without publication
+    needs: [stage-image, native-forecast, native-smoke]
+    if: github.event_name == 'pull_request' || inputs.dry_run == true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: staged-oci-image
+          path: ${{ runner.temp }}
+      - name: Verify all image and attestation digests survive a local copy
+        env:
+          EXPECTED_ARCHIVE: ${{ needs.stage-image.outputs.archive_checksum }}
+          EXPECTED_DIGEST: ${{ needs.stage-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "$EXPECTED_ARCHIVE  $RUNNER_TEMP/candidate.tar" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          archive="oci-archive:$RUNNER_TEMP/candidate.tar"
+          target="oci:$RUNNER_TEMP/copied-oci:proof"
+          test "sha256:$(skopeo inspect --raw "$archive" | sha256sum | cut -d' ' -f1)" = "$EXPECTED_DIGEST"
+          skopeo copy --all --preserve-digests "$archive" "$target"
+          test "sha256:$(skopeo inspect --raw "$target" | sha256sum | cut -d' ' -f1)" = "$EXPECTED_DIGEST"
+
+  build-and-push:
+    needs: [stage-image, native-forecast, native-smoke]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      candidate_sha: ${{ needs.stage-image.outputs.candidate_sha }}
+      digest: ${{ needs.stage-image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: staged-oci-image
+          path: ${{ runner.temp }}
+      - name: Publish identical bytes after both native gates
+        env:
+          EXPECTED_ARCHIVE: ${{ needs.stage-image.outputs.archive_checksum }}
+          EXPECTED_DIGEST: ${{ needs.stage-image.outputs.digest }}
+          EXPECTED_SOURCE: ${{ needs.stage-image.outputs.candidate_sha }}
+          CANDIDATE_REF: ${{ needs.stage-image.outputs.candidate_ref }}
+          CANDIDATE_TAGS: ${{ needs.stage-image.outputs.tags }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$EXPECTED_ARCHIVE  $RUNNER_TEMP/candidate.tar" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          archive="oci-archive:$RUNNER_TEMP/candidate.tar"
+          test "sha256:$(skopeo inspect --raw "$archive" | sha256sum | cut -d' ' -f1)" = "$EXPECTED_DIGEST"
+          remote_sha="$(git ls-remote origin "$CANDIDATE_REF" "$CANDIDATE_REF^{}" \
+            | awk -v ref="$CANDIDATE_REF" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled ? peeled : direct }')"
+          test "$remote_sha" = "$EXPECTED_SOURCE"
+          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin "$REGISTRY"
+          while IFS= read -r tag; do
+            case "$tag" in "$IMAGE":*) ;; *) exit 1 ;; esac
+            skopeo copy --all --preserve-digests "$archive" "docker://$tag"
+            test "sha256:$(skopeo inspect --raw "docker://$tag" | sha256sum | cut -d' ' -f1)" = "$EXPECTED_DIGEST"
+          done <<< "$CANDIDATE_TAGS"
 
   master-release:
     name: Publish master prerelease
