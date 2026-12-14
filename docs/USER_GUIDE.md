@@ -41,7 +41,9 @@ If you are a developer looking for installation, API, or architecture informatio
 
 ## 1. What is this app?
 
-The Merconiq is a web application that helps you keep an accurate, real-time picture of:
+Merconiq ERP is the application side of the [Merconiq product vision](ERP.md). This guide covers workflows exposed in the current operator UI, not every ERP module with backend code. For setup, use the [Quickstart](QUICKSTART.md); for feature scope and evidence, see the [parity dashboard](PARITY_DASHBOARD.md).
+
+Use the current application to keep track of:
 
 - **Items** — the products you sell or use (with codes, barcodes, prices, and suppliers).
 - **Stock** — how many units of each item you have, and **where** they are physically located.

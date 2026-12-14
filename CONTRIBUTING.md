@@ -2,6 +2,13 @@
 
 Thank you for your interest in contributing! This document outlines the process for contributing to this open-source project.
 
+Merconiq has two complementary product directions: [Merconiq Framework](docs/FRAMEWORK.md)
+and [Merconiq ERP](docs/ERP.md). Start with the [developer guide](docs/DEVELOPERS.md)
+and pick a bounded issue from the [roadmap](docs/ROADMAP.md). For parity claims,
+link pinned upstream references and exact passing evidence in the
+[dashboard](docs/PARITY_DASHBOARD.md). Keep typed finance and inventory invariants
+intact when introducing metadata or extensions.
+
 ## Code of Conduct
 
 Please read and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -27,9 +34,9 @@ Please read and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
    ```bash
    git remote add upstream https://github.com/nirzaf/merconiq.git  # once, if upstream is not configured
    git fetch upstream master
-   git switch -c codex/issue-<number>-<short-description> upstream/master
+   git switch -c codex/issue-123-short-description upstream/master
    ```
-   If `upstream` already exists, keep its canonical URL and omit the `remote add` command. Contributors who work directly from the canonical repository may use `origin/master` only when `origin` is verified to be `https://github.com/nirzaf/merconiq.git`.
+   Replace `123-short-description` with your issue number and a short slug. If `upstream` already exists, keep its canonical URL and omit the `remote add` command. Contributors who work directly from the canonical repository may use `origin/master` only when `origin` is verified to be `https://github.com/nirzaf/merconiq.git`.
 3. **Make changes** following our coding conventions
 4. **Add tests** for new functionality
 5. **Restore, build, and run all tests** to verify nothing is broken:

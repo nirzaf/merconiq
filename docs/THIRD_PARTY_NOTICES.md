@@ -1,12 +1,16 @@
+---
+title: "Third-party dependency and redistribution notices"
+---
 # Third-party dependency and redistribution notices
 
 This inventory records the dependency and copied-asset evidence visible at
 Merconiq baseline `f86c1656a2ab5dbf1eed935a169118a7efe4badc` (16 September
-2026). It is an engineering notice and provenance record, not legal advice or
+2026). It is a historical engineering notice and provenance record, not legal advice or
 a conclusion about which license applies to a particular owner, operator, or
 distribution model. The repository's
 [MIT License](https://github.com/nirzaf/merconiq/blob/master/LICENSE) covers
 Merconiq-authored material only; it does not relicense third-party material.
+For current package versions use the checked-in lock files and the [release image SBOM instructions](IMAGE_PROVENANCE.md); the tables below retain their dated provenance.
 
 Before distributing a build, the owner should confirm the applicable terms for
 the intended use and preserve the relevant package and asset notices. In

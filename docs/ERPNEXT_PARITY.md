@@ -1,16 +1,18 @@
+---
+title: "ERPNext capability parity statement"
+---
 # ERPNext capability parity statement
 
-> This is the historical v16.0.0 assessment. See the [current parity baseline](ERPNEXT_PARITY_BASELINE.md) for the expanded scope and pinned sources.
+> Historical capability assessment. This does not certify full ERPNext parity. See the [current parity baseline](ERPNEXT_PARITY_BASELINE.md) for the expanded scope and verification status.
 
 **Functional comparator:** [ERPNext v16.0.0](https://github.com/frappe/erpnext/releases/tag/v16.0.0)
 on [Frappe Framework v16.0.0](https://github.com/frappe/frappe/releases/tag/v16.0.0).
 [Frappe HR v16.0.0](https://github.com/frappe/hrms/releases/tag/v16.0.0) is a separate HR/payroll
 reference, not part of core ERPNext. Other companion apps are unpinned and are not included in
 any coverage claim. There is no claim of Frappe compatibility, certification, or numerical parity.
-This statement classifies Merconiq's current capabilities:
+This historical statement classified the original comparison scope:
 **Supported** (implemented with executable PostgreSQL evidence), **Partial** (real code,
-declared gaps), **Planned** (backlog issue exists, no complete implementation), **Explicitly
-excluded** (decided out of scope).
+declared gaps), **Planned** (backlog issue exists, no complete implementation), **Excluded at that time** (this label does not apply to the current product roadmap).
 
 Nothing is "supported" merely because a table or route exists; supported rows cite the test
 suites that prove them. See `docs/ACCEPTANCE_SCENARIOS.md` for the scenario fixture.
@@ -48,7 +50,7 @@ suites that prove them. See `docs/ACCEPTANCE_SCENARIOS.md` for the scenario fixt
 | Budgets & Cost Centers | **Supported** | Fiscal year and monthly account-level budgets by cost center, soft warning thresholds, hard block limits preventing GL overspending, and audit trail of budget revisions — `ParityCompletionPostgreSqlTests` (#351). |
 | Financial statements beyond trial balance | **Supported** | Profit & loss and balance sheet are ledger-backed, balance-checked, and show group rollups at any depth — `FinanceStatementRollupsPostgreSqlTests`, `StatementRollupCalculatorTests`; receivables and payables aging — `AgingAndQuotationPostgreSqlTests`. |
 | Integrations / webhooks | **Supported** | Versioned REST API, webhook subscriptions with HMAC-SHA256 signature verification, lease-based retry backoff, dead-letter quarantine, and operator re-drive — `WebhookDeliveryLeasesPostgreSqlIntegrationTests`, `ParityCompletionPostgreSqlTests` (#355). |
-| ERPNext extensibility (DocTypes, custom fields, report builder) | **Planned** | The implementation contract adds bounded Merconiq-native metadata, workflows and reports. Frappe runtime and plugin compatibility remain excluded. |
+| ERPNext extensibility (DocTypes, custom fields, report builder) | **Planned** | The implementation contract adds bounded Merconiq-native metadata, workflows and reports. The current goal targets equivalent Frappe functionality in .NET; runtime or plugin drop-in compatibility is not claimed. |
 | Website / e-commerce, subscriptions, helpdesk | **Partial** | Ticket and SLA workflows have service evidence. Storefront and subscription extensions are planned; no production commerce or provider qualification is claimed. |
 
 ## Rules for changing a row

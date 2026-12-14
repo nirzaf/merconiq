@@ -1,3 +1,6 @@
+---
+title: "ERPNext parity baseline"
+---
 # ERPNext parity baseline
 
 This is the source inventory for the comprehensive parity goal. It does not certify compatibility or completeness. The [previous v16.0.0 capability statement](ERPNEXT_PARITY.md) is historical implementation evidence, not an exclusion list for this goal.

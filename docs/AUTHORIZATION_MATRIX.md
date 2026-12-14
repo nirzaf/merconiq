@@ -1,3 +1,6 @@
+---
+title: "Tenant and company authorization"
+---
 # Tenant and company authorization
 
 ## Enforcement model

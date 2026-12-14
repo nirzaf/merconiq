@@ -7,6 +7,11 @@ on:
       - "docs/**"
       - ".github/workflows/pages.yml"
       - "scripts/validate-pages-artifact.sh"
+      - "scripts/sync-docs-runtime.py"
+      - "global.json"
+      - "docker-compose.yml"
+      - "src/Merconiq.Web/Merconiq.Web.csproj"
+      - "src/Merconiq.Infrastructure/Merconiq.Infrastructure.csproj"
   workflow_dispatch:
     inputs:
       clean:

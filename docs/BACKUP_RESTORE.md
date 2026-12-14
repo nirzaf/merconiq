@@ -1,3 +1,6 @@
+---
+title: "Backup and restore runbook"
+---
 # Backup and restore runbook
 
 This runbook describes a disposable PostgreSQL recovery check for Merconiq. It

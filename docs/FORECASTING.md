@@ -1,3 +1,6 @@
+---
+title: "Demand forecasting runtime and evaluation"
+---
 # Demand forecasting runtime and evaluation
 
 Merconiq provides native on-device demand forecasting built into the platform. This document specifies the runtime architecture, algorithm implementations, configuration limits, and chronological evaluation methods.

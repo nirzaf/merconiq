@@ -2,7 +2,6 @@ title: Merconiq Documentation
 description: Product, operator, API, architecture, and security documentation for Merconiq.
 url: https://nirzaf.github.io
 baseurl: /merconiq
-theme: jekyll-theme-primer
 markdown: kramdown
 
 plugins:

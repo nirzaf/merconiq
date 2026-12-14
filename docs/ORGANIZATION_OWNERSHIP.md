@@ -1,3 +1,6 @@
+---
+title: "Organization ownership and migration policy"
+---
 # Organization ownership and migration policy
 
 Company and branch ownership is additive to the existing tenant boundary.

@@ -1,3 +1,6 @@
+---
+title: "Inventory valuation"
+---
 # Inventory valuation
 
 Merconiq stores moving-average cost at the tenant/company/item/location scope in

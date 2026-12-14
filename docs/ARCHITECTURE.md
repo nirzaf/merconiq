@@ -1,3 +1,6 @@
+---
+title: "Merconiq architecture and extension boundaries"
+---
 # Merconiq architecture and extension boundaries
 
 Merconiq is currently one deployable ASP.NET Core application backed by
@@ -6,14 +9,34 @@ are not separate deployable services or independently versioned packages. This
 page describes boundaries demonstrated by the current source tree, not a
 promise that every listed interface is a supported third-party API.
 
+## Current system and target boundary
+
+**Current:** a single Blazor/ASP.NET Core host, domain and application contracts,
+EF Core persistence, and one PostgreSQL migration stream. Framework and ERP
+are product boundaries, not separately released runtimes today.
+
+<ol class="flow" aria-label="Current architecture">
+  <li><strong>01 · Web</strong> Blazor UI and versioned HTTP API</li>
+  <li><strong>02 · Core</strong> Typed entities and application contracts</li>
+  <li><strong>03 · Infrastructure</strong> EF Core services and transaction boundaries</li>
+  <li><strong>04 · PostgreSQL</strong> Company-scoped operational data and append-only evidence</li>
+</ol>
+
+**Target:** metadata describes configurable document types, custom fields,
+forms, workflows, reports and applications. Metadata can define how a command
+is presented or routed; authorized typed services still validate and post
+financial and inventory transactions. See [Framework](FRAMEWORK.md) and
+[Developer onboarding](DEVELOPERS.md) for the planned contracts and current
+extension seams.
+
 ## Current ownership
 
 | Capability | Current code ownership | Current boundary |
 | --- | --- | --- |
 | Platform, tenancy, authorization and audit | Contracts and entities in `src/Merconiq.Core`; HTTP authentication, authorization, tenant request context and host composition in `src/Merconiq.Web`; persistence and company membership implementation in `src/Merconiq.Infrastructure` | The Web host authenticates and authorizes requests. Tenant-scoped application services and persistence enforce data scope. Audit records are produced by the shared persistence pipeline. A service interface alone is not an authorization boundary. |
 | Inventory | Domain entities, service contracts and stock operations in `src/Merconiq.Core`; PostgreSQL mapping and stock-count persistence in `src/Merconiq.Infrastructure`; HTTP/UI entry points in `src/Merconiq.Web` | Covers item/location stock, movement history, reservations, quarantine, valuation, stock counts and transfer-in-transit records. Inventory posting remains behind existing application services and their transaction/unit-of-work behavior. |
-| Procurement | Supplier and purchase-order contracts, entities and services in `src/Merconiq.Core`; EF mapping/repositories in `src/Merconiq.Infrastructure`; endpoint/UI and DI composition in `src/Merconiq.Web` | An approved purchase order is a procurement document; it is not itself a stock receipt or a posted financial journal. Do not infer a goods-receipt-to-ledger contract that the current source does not implement. |
-| Sales / customer master | Customer entity in `src/Merconiq.Core`; tenant/company ownership, migration and audit in `src/Merconiq.Infrastructure`; company-capability API in `src/Merconiq.Web` | Implements independent company-owned customer records and configuration-only payment-term days. Quotations, orders, invoices, receivables, credit controls, shared customer masters and UI/import workflows remain future work. |
+| Procurement | Supplier and purchase-order contracts, entities and services in `src/Merconiq.Core`; EF mapping/repositories in `src/Merconiq.Infrastructure`; endpoint/UI and DI composition in `src/Merconiq.Web` | An approved purchase order is a procurement document; it is not itself a stock receipt or a posted financial journal. The separate goods-receipt posting flow uses the finance kernel; see Finance posting. |
+| Sales / customer master | Customer entity in `src/Merconiq.Core`; tenant/company ownership, migration and audit in `src/Merconiq.Infrastructure`; company-capability API in `src/Merconiq.Web` | Implements independent company-owned customer records and configuration-only payment-term days. Quotation, order-to-cash, invoicing and credit rules have service/integration evidence; the customer master row does not establish complete operator UI, shared customer masters or full import coverage. |
 | Integrations and decision support | Contracts and forecasting services in `src/Merconiq.Core`; webhook delivery, configuration, host services and persistence registrations in `src/Merconiq.Infrastructure` and `src/Merconiq.Web` | The HTTP and webhook behavior documented in `docs/API.md` is part of the declared public v1 contract. Issue #355 tracks additional implementation and evidence; future, undocumented integration behavior is not thereby promised as a stable contract. |
 | General ledger / finance | Fiscal-calendar, journal and posting-policy contracts and models in `src/Merconiq.Core`; `FiscalCalendarService`, `JournalPostingService` and `AccountPostingPolicyService` in `src/Merconiq.Infrastructure`; company-capability API in `src/Merconiq.Web` | The chart-of-account catalog remains company-supplied configuration. The posting kernel commits immutable, balanced `JournalEntry`/`JournalLine` rows exactly once per company/source action inside one transaction, gated by open fiscal periods and company base currency; corrections are source-linked reversals. Goods receipts, supplier invoices, payments, deliveries and sales invoices now post through this kernel with exact stock/GRNI/AP/AR/COGS effects; sales-order and purchase-order approval never post. Stock valuation records remain distinct from journal rows and reconcile through the posting services. See `docs/FINANCE_POSTING.md`. |
 

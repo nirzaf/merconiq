@@ -1,3 +1,6 @@
+---
+title: "Controlled master-data onboarding"
+---
 # Controlled master-data onboarding
 
 The organization API supports dry-run-first, row-validated onboarding for companies,

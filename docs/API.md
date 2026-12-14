@@ -1,3 +1,6 @@
+---
+title: "Public API contract"
+---
 # Public API contract
 
 Merconiq exposes its public resource HTTP API through versioned MVC controllers at

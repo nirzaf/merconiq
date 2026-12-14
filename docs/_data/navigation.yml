@@ -1,0 +1,41 @@
+- title: Get started
+  pages:
+    - [Home, /, Overview and documentation entry points]
+    - [Quickstart, /QUICKSTART.html, Install and run with Docker Compose]
+    - [User guide, /USER_GUIDE.html, Daily product and inventory workflows]
+    - [Master data onboarding, /MASTER_DATA_ONBOARDING.html, Import and validate starter data]
+- title: Framework & ERP
+  pages:
+    - [Merconiq Framework, /FRAMEWORK.html, Frappe alternative metadata low-code forms and custom fields]
+    - [Merconiq ERP, /ERP.html, Accounting inventory sales procurement and enterprise modules]
+    - [Parity dashboard, /PARITY_DASHBOARD.html, Verified implemented partial and planned capabilities]
+    - [Roadmap, /ROADMAP.html, Frappe ERPNext and companion apps roadmap]
+- title: Architecture
+  pages:
+    - [Architecture, /ARCHITECTURE.html, .NET modular monolith and dependency boundaries]
+    - [Finance posting, /FINANCE_POSTING.html, Journals fiscal periods and reconciliation]
+    - [Inventory valuation, /INVENTORY_VALUATION.html, Stock costs and ledger]
+    - [Organization ownership, /ORGANIZATION_OWNERSHIP.html, Companies branches and warehouses]
+    - [Demand forecasting, /FORECASTING.html, Managed and ML.NET forecasting]
+- title: Integrate and operate
+  pages:
+    - [API reference, /API.html, REST endpoints authentication and webhooks]
+    - [Authorization matrix, /AUTHORIZATION_MATRIX.html, Tenant company and role capabilities]
+    - [Backup and restore, /BACKUP_RESTORE.html, PostgreSQL and recovery procedures]
+    - [Transfer transit runbook, /TRANSFER_TRANSIT_RUNBOOK.html, Diagnose and reconcile stranded transfers]
+    - [Image verification, /IMAGE_PROVENANCE.html, GHCR digests and build attestations]
+    - [Security scanning, /SECURITY_SCANNING.html, CI scans and security headers]
+    - [Threat model, /THREAT_MODEL.html, Security boundaries and design assumptions]
+- title: Developers & contributing
+  pages:
+    - [Developer onboarding, /DEVELOPERS.html, Build test and develop extensions]
+    - [Contributing, /CONTRIBUTING.html, Contributor workflow and documentation standards]
+    - [Deployment, /DEPLOYMENT.html, Self-host production migrations and immutable images]
+- title: Evidence and project history
+  pages:
+    - [ERPNext parity baseline, /ERPNEXT_PARITY_BASELINE.html, Current verification status and remaining scope]
+    - [Historical capability statement, /ERPNEXT_PARITY.html, Earlier comparator scope and limitations]
+    - [Implementation evidence, /IMPLEMENTATION_EVIDENCE.html, Historical source and test evidence]
+    - [Acceptance scenarios, /ACCEPTANCE_SCENARIOS.html, Regression fixtures and workflows]
+    - [Provenance, /PROVENANCE.html, Project history and contribution practices]
+    - [Third-party notices, /THIRD_PARTY_NOTICES.html, Dependency licenses and redistribution]

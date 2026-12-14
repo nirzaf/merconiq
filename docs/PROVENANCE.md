@@ -1,3 +1,6 @@
+---
+title: "Project provenance"
+---
 # Project provenance
 
 Merconiq's supported history is the genuine commit and branch history in the

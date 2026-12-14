@@ -1,3 +1,6 @@
+---
+title: "Merconiq threat model and tenant authorization matrix"
+---
 # Merconiq threat model and tenant authorization matrix
 
 This document describes the trust boundaries implemented in the current source. It is

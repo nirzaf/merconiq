@@ -1,29 +1,45 @@
 # Merconiq
 
-> Open-source business management platform evolving from inventory and procurement into a modular ERP.
+**Build anything. Manage everything. Powered by .NET.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![.NET](https://img.shields.io/badge/.NET-10-purple.svg)](https://dotnet.microsoft.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue.svg)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg)](https://www.docker.com/)
+Merconiq is building an MIT-licensed, self-hosted .NET alternative to **Frappe and ERPNext**.
 
-Merconiq is an open-source business management platform built with .NET and PostgreSQL. It is evolving from a robust inventory and procurement foundation toward a modular ERP platform for small and growing businesses.
+[Documentation](https://nirzaf.github.io/merconiq/) · [Quickstart](docs/QUICKSTART.md) · [Parity dashboard](docs/PARITY_DASHBOARD.md) · [Releases](https://github.com/nirzaf/merconiq/releases)
 
-## Documentation
+| Product | Direction | Current reality |
+| --- | --- | --- |
+| **[Merconiq Framework](docs/FRAMEWORK.md)** | A metadata-driven, low-code framework in C# and .NET targeting comprehensive Frappe functional parity. | Reusable services, authorization and compile-time seams ship inside the current host. The general metadata tooling and public SDK are not released. |
+| **[Merconiq ERP](docs/ERP.md)** | An application powered by Merconiq Framework, targeting 100% ERPNext functional parity, including Frappe HR, CRM, Helpdesk and Webshop capabilities. | Inventory and procurement have operator workflows; backend evidence covers selected finance and extended ERP flows. Coverage varies, and full parity is not claimed. |
 
-- **[Documentation Portal](docs/index.md)** — the canonical documentation site on [GitHub Pages](https://nirzaf.github.io/merconiq/).
-- **[User Guide](docs/USER_GUIDE.md)** — for the people who will *use* the application day-to-day (login, items, stock operations, purchase orders, troubleshooting).
-- **README.md** (this file) — for developers and operators: installation, architecture, API, deployment.
+## Find your guide
 
-> To publish GitHub Pages on a fork, enable **Settings → Pages → Source: GitHub Actions** and update `docs/_config.yml` with the fork's project-site base path before verifying its URL.
+| If you want to… | Start here |
+| --- | --- |
+| Run Merconiq or use the application | [Quickstart](docs/QUICKSTART.md) · [User guide](docs/USER_GUIDE.md) |
+| Understand the current and proposed architecture | [Architecture](docs/ARCHITECTURE.md) · [Framework](docs/FRAMEWORK.md) |
+| Build and extend the source | [Developer onboarding](docs/DEVELOPERS.md) · [Contributing](CONTRIBUTING.md) |
+| Integrate or self-host | [API reference](docs/API.md) · [Deployment](docs/DEPLOYMENT.md) |
+| See what is verified and what comes next | [Parity dashboard](docs/PARITY_DASHBOARD.md) · [Roadmap](docs/ROADMAP.md) |
+
+## Hybrid architecture
+
+Merconiq currently runs as one ASP.NET Core host and one PostgreSQL migration
+stream. The target framework adds metadata for forms, custom fields, dynamic
+documents, workflows, reports and applications without turning finance and
+inventory posting into untyped writes.
+
+```text
+Current: Blazor UI / versioned API → typed .NET services → EF Core / PostgreSQL
+Target:  configurable metadata   → authorized commands → same typed posting rules
+```
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
-| Runtime | .NET SDK 11.0.101, ASP.NET Core MVC |
-| Database | PostgreSQL 16 + Entity Framework Core 10 |
-| UI | MudBlazor 9 (responsive, no Bootstrap) |
+| Runtime | .NET SDK 11.0.101, C# 15, ASP.NET Core |
+| Database | PostgreSQL 16 + Entity Framework Core 11 |
+| UI | Blazor + MudBlazor 9 |
 | CQRS | MediatR 12 |
 | Auth | ASP.NET Core Identity (RBAC) |
 | Reports | QuestPDF |
@@ -31,10 +47,8 @@ Merconiq is an open-source business management platform built with .NET and Post
 | Logging | Serilog (console + rolling file) |
 | API | RESTful with Asp.Versioning.Mvc (URL + header) |
 | Containerization | Docker + Docker Compose |
-| Testing | xUnit, Moq, FluentAssertions, AutoFixture, EF Core InMemory |
+| Testing | xUnit, EF Core InMemory for scoped tests, Testcontainers PostgreSQL for relational evidence |
 | CI/CD | GitHub Actions + GHCR |
-
-## Available today
 
 ## Repository Layout
 
@@ -48,6 +62,8 @@ The repository contains only the maintained web application and its supporting p
 The former `Merconiq/` WinForms source tree was removed from the repository;
 it is not part of the supported build or deployment path.
 
+## Available today
+
 **Inventory Management**
 - Full CRUD for items, suppliers, locations, and purchase orders
 - Stock operations: receive, transfer between locations, sell
@@ -55,7 +71,7 @@ it is not part of the supported build or deployment path.
 
 **Headless API**
 - Versioned RESTful API (`/api/v1/items`, `/api/v1/stock`, `/api/v1/forecast`, `/api/v1/anomalies`)
-- MediatR-powered minimal endpoints
+- MVC resource controllers and MediatR application handlers
 - URL segment and header-based versioning
 
 **AI-Powered Insights**
@@ -74,36 +90,18 @@ it is not part of the supported build or deployment path.
 **PDF Reports**
 - QuestPDF for generating purchase orders and stock reports
 
-## ERP roadmap
+## Roadmap and verification
 
-Merconiq's planned platform domains include Accounting, CRM, Sales, Human
-Resources, Payroll, Manufacturing, Assets, Projects, Point of Sale, and
-Integrations. These are roadmap areas, not claims of currently implemented
-functionality.
+See the [roadmap](docs/ROADMAP.md) and [pinned upstream inventory](docs/ERPNEXT_PARITY_BASELINE.md). Implemented services, verified individual behaviors, partially implemented workflows and future functionality are tracked separately. No parity percentage or production certification is asserted.
 
 ## Quick Start
 
 ### Docker local development
 
-```bash
-git clone https://github.com/nirzaf/merconiq.git
-cd merconiq
-cp .env.example .env        # edit credentials if desired
-./scripts/validate-compose.sh development
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait
-```
-
-The app will be available at **http://localhost:8080**.
-The development file is explicit: it enables Development mode, publishes the
-local PostgreSQL port, mounts source directories, and enables the optional
-watch configuration. Set `DB_PASSWORD`, `JWT_SECRET`, `ADMIN_EMAIL`, and
-`ADMIN_PASSWORD` in `.env` when using the Development seed administrator;
-`validate-compose.sh` validates required database/JWT values without printing
-the resolved secrets.
-
-Swagger UI is available at **http://localhost:8080/swagger** in the Development environment for interactive API exploration.
-
-Set `DB_PASSWORD` and `JWT_SECRET` in `.env` before starting. There are no committed default credentials.
+Follow the [Quickstart](docs/QUICKSTART.md) to set local secrets, apply migrations,
+bootstrap the first administrator explicitly and start the stack. The development
+app is served at `http://localhost:8080`; its Swagger UI is at
+`http://localhost:8080/swagger`.
 
 ### Manual Setup
 

@@ -1,10 +1,13 @@
+---
+title: "Merconiq ERP implementation evidence"
+---
 # Merconiq ERP implementation evidence
 
 ## Milestone 0: starting point
 
 - Audit anchor: `747103468258f9aed3029dc2504ceeb4bfb24d03`.
 - Source inspected initially: `4e670c17c968af3773d3805aa3ab08328da66f81` (includes the .NET 10 package and container security fixes). Rebased source: `b8086631f23bf8f2155652d9f0c9ddc860716409`, after the separately verified dependency batch and release automation.
-- Runtime shape: one ASP.NET Core application, `InventoryDbContext`, and the existing EF migration stream. Repo pin: SDK `10.0.300`. Latest checked-in baseline migration: `20261011174134_AddFullErpNextParityExtensions`. No migration change in this slice.
+- Runtime shape: one ASP.NET Core application, `InventoryDbContext`, and the existing EF migration stream. Historical SDK pin for this evidence: `10.0.300`. The current repository pin is in [global.json](https://github.com/nirzaf/merconiq/blob/master/global.json). Latest checked-in baseline migration: `20261011174134_AddFullErpNextParityExtensions`. No migration change in this slice.
 - Comparator and exclusions: see [ERPNext capability parity statement](ERPNEXT_PARITY.md). This baseline is not a parity or production-readiness claim.
 
 | Finding | Exact baseline evidence | Next qualification proof |

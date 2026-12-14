@@ -1,3 +1,6 @@
+---
+title: "Security scanning"
+---
 # Security scanning
 
 The Security workflow runs on pull requests targeting `master`, pushes to

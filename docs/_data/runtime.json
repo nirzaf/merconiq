@@ -1,0 +1,9 @@
+{
+  "sdk": "11.0.101",
+  "target_framework": "net11.0",
+  "csharp": "15.0",
+  "postgres_image": "postgres:16-alpine",
+  "ef_core": "11.0.1",
+  "npgsql_provider": "11.0.0",
+  "mudblazor": "9.15.0"
+}

@@ -1,3 +1,6 @@
+---
+title: "Image provenance and SBOM verification"
+---
 # Image provenance and SBOM verification
 
 The Docker workflow is configured to build `linux/amd64` and `linux/arm64` and

@@ -8,6 +8,11 @@ on:
       - ".github/workflows/pages.yml"
       - ".github/workflows/pages-validation.yml"
       - "scripts/validate-pages-artifact.sh"
+      - "scripts/sync-docs-runtime.py"
+      - "global.json"
+      - "docker-compose.yml"
+      - "src/Merconiq.Web/Merconiq.Web.csproj"
+      - "src/Merconiq.Infrastructure/Merconiq.Infrastructure.csproj"
 
 permissions:
   contents: read

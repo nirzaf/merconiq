@@ -1,3 +1,6 @@
+---
+title: "Finance posting kernel"
+---
 # Finance posting kernel
 
 **Status:** Implemented. Procurement, sales, payments, POS, fixed assets and expense claims post through

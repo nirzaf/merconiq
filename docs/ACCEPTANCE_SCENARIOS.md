@@ -1,3 +1,6 @@
+---
+title: "Core ERP acceptance scenarios"
+---
 # Core ERP acceptance scenarios
 
 **Status:** Canonical acceptance fixture for the posted financial core (per review finding F-06

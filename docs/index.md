@@ -1,85 +1,37 @@
 ---
-layout: default
 title: Merconiq Documentation
-description: Complete enterprise documentation for the Merconiq .NET 11 / PostgreSQL ERP platform.
+description: Run, integrate and extend Merconiq, an open-source .NET platform for inventory, procurement and evolving ERP workflows.
+landing: true
 ---
-
-# 📦 Merconiq Documentation
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/nirzaf/merconiq/blob/master/LICENSE)
-[![.NET](https://img.shields.io/badge/.NET-10-purple.svg)](https://dotnet.microsoft.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue.svg)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg)](https://www.docker.com/)
-
-Welcome to the documentation portal for **Merconiq** — a modern, native **.NET 11 / EF Core / PostgreSQL** enterprise ERP platform with complete functional parity against **ERPNext v16**.
-
-> The canonical documentation URL is hosted on [GitHub Pages](https://nirzaf.github.io/merconiq/).
-
----
-
-## 📖 Documentation Index
-
-### 1. Enterprise Core & Architecture
-| Document | Audience | Focus Area |
-|---|---|---|
-| **[Architecture Boundaries](ARCHITECTURE.md)** | Developers & Architects | Modular-monolith structure, project dependency graph, analyzer baselines, OpenTelemetry observability, and Data Protection key persistence. |
-| **[ERPNext Parity Matrix](ERPNEXT_PARITY.md)** | Product Owners & Auditors | Comprehensive 100% parity breakdown against ERPNext v16 backed by executable PostgreSQL integration test citations. |
-| **[Finance Posting Kernel](FINANCE_POSTING.md)** | Finance Engineers | Double-entry balanced immutable journals, source-action idempotency, period 13 adjustments, fiscal locks, and trial balance reconciliation. |
-| **[Inventory Valuation & Costing](INVENTORY_VALUATION.md)** | Inventory Controllers | Moving-average stock valuation math, FIFO layer queues, Landed Cost Vouchers (LCV), and append-only stock ledgers. |
-| **[Authorization & Capabilities](AUTHORIZATION_MATRIX.md)** | Security Administrators | Multi-tenant isolation, role-based access control (RBAC), company capability gates, and audit trails. |
-| **[Organization Ownership](ORGANIZATION_OWNERSHIP.md)** | System Administrators | Multi-tenant organization hierarchies, legal companies, branches, warehouses, and document ownership boundaries. |
-| **[Acceptance Scenarios](ACCEPTANCE_SCENARIOS.md)** | QA & Engineers | Canonical golden test fixtures and end-to-end integration workflows. |
-
-### 2. Operations & Guides
-| Document | Audience | Focus Area |
-|---|---|---|
-| **[User Guide](USER_GUIDE.md)** | End Users & Operators | Day-to-day operations manual covering inventory, POS, procurement, sales, manufacturing, payroll, and banking. |
-| **[REST API Reference](API.md)** | Integrators & Developers | Versioned `/api/v1` endpoints, HMAC webhook subscriptions, idempotent requests, and payload specifications. |
-| **[Backup & Recovery Runbook](BACKUP_RESTORE.md)** | DevOps & DBAs | PostgreSQL logical dump/restore procedures, verification checklists, and Data Protection encryption key backups. |
-| **[Transfer Transit Runbook](TRANSFER_TRANSIT_RUNBOOK.md)** | Warehouse Managers | In-transit stock transfer tracking, aging reconciliation, and discrepancy dispute resolution. |
-| **[Master Data Onboarding](MASTER_DATA_ONBOARDING.md)** | Implementers | Bulk onboarding specifications and CSV/Excel import templates for catalog items, suppliers, customers, and opening balances. |
-
-### 3. AI & Demand Forecasting
-| Document | Audience | Focus Area |
-|---|---|---|
-| **[Demand Forecasting Engine](FORECASTING.md)** | Data Scientists & Engineers | Native on-device forecasting runtime (deterministic Managed Moving Average & ML.NET SSA), configuration ceilings, and chronological holdout evaluation. |
-
-### 4. Security, Provenance & Legal
-| Document | Audience | Focus Area |
-|---|---|---|
-| **[Security Scanning & Headers](SECURITY_SCANNING.md)** | Security Engineers | Automated CodeQL static analysis, container vulnerability scanning with Trivy SARIF reporting, and defense-in-depth HTTP security headers (CSP, HSTS). |
-| **[Threat Model](THREAT_MODEL.md)** | Security Architects | STRIDE threat matrix, attack surface evaluation, and boundary mitigations. |
-| **[Image Provenance & Attestations](IMAGE_PROVENANCE.md)** | SecOps & Release Managers | Multi-architecture container build provenance, BuildKit SBOM attestations, and immutable digest verification. |
-| **[Project Provenance](PROVENANCE.md)** | Maintainers | Repository history integrity, authentic commit policies, and contributor guidelines. |
-| **[Third-Party Notices](THIRD_PARTY_NOTICES.md)** | Compliance Officers | Full inventory of third-party open-source components and licenses. |
-
----
-
-## 🚀 Quick Start
-
-Launch Merconiq locally using Docker Compose:
-
-```bash
-git clone https://github.com/nirzaf/merconiq.git
-cd merconiq
-cp .env.example .env        # Set database credentials and JWT signing key
-./scripts/validate-compose.sh development
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait
-```
-
-The application will be live at **http://localhost:8080** with Swagger API documentation available at **http://localhost:8080/swagger**.
-
----
-
-## 🧭 Navigation
-
-- **Using the application** → [User Guide](USER_GUIDE.md)
-- **API integrations** → [REST API Reference](API.md)
-- **ERP feature verification** → [ERPNext Parity Matrix](ERPNEXT_PARITY.md)
-- **Architecture design** → [Architecture Boundaries](ARCHITECTURE.md)
-- **Disaster recovery** → [Backup & Recovery Runbook](BACKUP_RESTORE.md)
-- **Source repository** → [GitHub Repository](https://github.com/nirzaf/merconiq)
-
----
-
-*Built with .NET 11, ASP.NET Core, MudBlazor, PostgreSQL 16, MediatR, and QuestPDF. Released under the [MIT License](https://github.com/nirzaf/merconiq/blob/master/LICENSE).*
+<section class="hero" aria-labelledby="hero-title">
+  <div class="hero-copy">
+    <p class="eyebrow"><span></span> OPEN SOURCE · SELF-HOSTED</p>
+    <h1 id="hero-title">Build anything.<br>Manage everything.<br><em>Powered by .NET.</em></h1>
+    <p>Merconiq is building a .NET alternative to Frappe and ERPNext: a metadata-driven framework and an ERP application powered by it. Explore the working app, the framework direction, and the evidence behind both.</p>
+    <div class="hero-actions"><a class="primary" href="{{ '/QUICKSTART.html' | relative_url }}">Get started <span aria-hidden="true">→</span></a><a class="secondary" href="{{ '/API.html' | relative_url }}">Browse the API</a></div>
+  </div>
+  <div class="hero-map">
+    <p class="eyebrow">ONE STACK · TWO PRODUCTS</p>
+    <div><b>01</b><span>Merconiq Framework<small>Metadata-driven apps · target</small></span></div>
+    <div><b>02</b><span>Merconiq ERP<small>Typed business workflows · evolving</small></span></div>
+    <div><b>03</b><span>.NET 11 + PostgreSQL<small>Shared, self-hosted foundation</small></span></div>
+  </div>
+</section>
+<section class="doc-start" aria-labelledby="start-title">
+  <p class="eyebrow">CHOOSE YOUR PATH</p>
+  <h2 id="start-title">Start with what you need</h2>
+  <div class="cards">
+    <a href="{{ '/FRAMEWORK.html' | relative_url }}"><span>FRAMEWORK</span><strong>Build applications</strong><p>See the hybrid design for custom fields, forms, workflows and extensions.</p><b aria-hidden="true">↗</b></a>
+    <a href="{{ '/ERP.html' | relative_url }}"><span>ERP</span><strong>Explore modules</strong><p>See the working business capabilities and what still needs implementation or verification.</p><b aria-hidden="true">↗</b></a>
+    <a href="{{ '/DEVELOPERS.html' | relative_url }}"><span>DEVELOPERS</span><strong>Extend the codebase</strong><p>Get the pinned toolchain, local test commands and supported extension boundaries.</p><b aria-hidden="true">↗</b></a>
+    <a href="{{ '/PARITY_DASHBOARD.html' | relative_url }}"><span>PARITY</span><strong>Check the evidence</strong><p>Separate verified behaviors from partial, implemented and planned scope.</p><b aria-hidden="true">↗</b></a>
+    <a href="{{ '/QUICKSTART.html' | relative_url }}"><span>01 · SETUP</span><strong>Run it locally</strong><p>Start the development stack with Docker Compose and open the app and Swagger.</p><b aria-hidden="true">↗</b></a>
+    <a href="{{ '/USER_GUIDE.html' | relative_url }}"><span>02 · OPERATIONS</span><strong>Use the app</strong><p>Find the guides for importing items, managing stock and working with purchase orders.</p><b aria-hidden="true">↗</b></a>
+    <a href="{{ '/API.html' | relative_url }}"><span>03 · INTEGRATION</span><strong>Build an integration</strong><p>Explore the versioned API, authentication requirements and webhook contracts.</p><b aria-hidden="true">↗</b></a>
+    <a href="{{ '/BACKUP_RESTORE.html' | relative_url }}"><span>04 · RECOVERY</span><strong>Plan for recovery</strong><p>Find backup, isolated restore and post-restore verification procedures.</p><b aria-hidden="true">↗</b></a>
+  </div>
+</section>
+<section class="status-panel" aria-labelledby="status-title">
+  <div><p class="eyebrow">PROJECT STATUS</p><h2 id="status-title">What’s verified today?</h2><p>Inventory and procurement are the foundation. ERPNext parity is a goal, not a completed certification. Cash-flow reconciliation is tested; the classified statement and its browser workflow are not yet verified.</p></div>
+  <a href="{{ '/PARITY_DASHBOARD.html' | relative_url }}">View the parity dashboard <span aria-hidden="true">→</span></a>
+</section>
