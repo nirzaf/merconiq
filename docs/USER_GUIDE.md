@@ -292,7 +292,7 @@ This slice preserves existing PO line identities and does not support adding or 
 
 ## 8. AI-powered insights (Forecasts & Anomalies)
 
-The system includes an optional AI module (powered by **ML.NET**) that runs entirely on the server — no data is sent to the cloud. It exposes two features:
+Forecasting and anomaly detection run in the application without an external AI service. Forecasting defaults to the managed algorithm; **ML.NET SSA** is an explicit deployment option. See [Forecasting](FORECASTING.md) for engine settings and limits.
 
 - **Demand forecasting** — predicts the quantity of an item that will be needed in the next 30 days, based on historical receive/transfer/sell patterns.
 - **Anomaly detection** — flags unusual stock movements (sudden spikes or drops) that may indicate theft, mis-entry, or supply issues.

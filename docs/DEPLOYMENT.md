@@ -8,6 +8,10 @@ Merconiq is self-hosted. The repository includes a local development
 setup and a separate production Compose definition. This page points
 to the controlled production workflow, not the local development override.
 
+<div class="callout" data-kind="warning">
+  <p><strong>Warning:</strong> Do not run the local development override or its published database ports against a production stack.</p>
+</div>
+
 ## Prepare
 
 - Choose a reviewed release or commit. If using a published container, confirm

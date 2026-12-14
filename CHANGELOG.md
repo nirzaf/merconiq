@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Per-period posting locks on individual chart accounts, enforced by the posting kernel, reversals included.
 - Bank statement import with reviewed one-to-one matching and a reconciliation report.
 - PostgreSQL regression coverage for cash reconciliation across dated journal reversals and duplicate reversal requests. The existing cash-flow report is unchanged.
-- Internal cash-ledger evidence reads retain debit and credit totals and reversal links per journal in one database snapshot. Whole-journal totals distinguish genuine cash transfers from compound postings that merely have a zero net cash effect. The customer-facing cash-flow workflow is unchanged.
+- Internal cash-ledger evidence reads retain debit and credit totals and reversal links per journal in one database snapshot. Whole-journal totals distinguish genuine cash transfers from compound postings that merely have a zero net cash effect. Individual cash-line IDs and both gross legs are retained separately. The customer-facing cash-flow workflow is unchanged.
 - Fixed assets: register, capitalization, monthly straight-line depreciation with replay-safe runs, and disposal with gain or loss.
 - Employee expense claims: submit, approve (posts against the employee payable), reject with reason, and pay from the bank.
 - Customer credit limits, with invoice blocking over the limit and reviewer overrides that record a reason.
@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Docker build stages use the SDK pinned by `global.json` (11.0.101).
 
 ### Changed
+
+- Clarified Framework and ERP product positioning and refreshed the Jekyll guides, navigation, and parity evidence. This is documentation only.
 
 - Align application builds and migration tooling with the pinned .NET 11 SDK and C# 15.
 - Renamed the project from Stockpile to Merconiq.

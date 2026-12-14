@@ -3,7 +3,7 @@ title: "Inventory valuation"
 ---
 # Inventory valuation
 
-Merconiq stores moving-average cost at the tenant/company/item/location scope in
+The moving-average posting path stores cost at the tenant/company/item/location scope in
 base stock units. A valuation bucket has no batch or expiry dimension: explicit-
 cost receipts for tracked lots update the same item/location bucket, and the
 selling rate is never used as acquisition cost. Existing quantity-only stock
@@ -18,7 +18,7 @@ Each valued receive or sale creates one append-only valuation entry linked to it
 
 Valuation updates commit atomically with the stock movement and use PostgreSQL
 `xmin` optimistic retries. Lot and expiry identify quantity for traceability only;
-they do not establish separate cost pools or FIFO layers. Lot-tagged valued entries
+they do not establish separate cost pools or FIFO layers within this path. Lot-tagged valued entries
 retain the source movement's lot identity so an unvalued lot cannot borrow another
 lot's valuation coverage. An approved opening baseline uses an explicit cutover instant,
 creates an `Opening` stock transaction and valued receipt entry for each source
@@ -45,6 +45,14 @@ quantity and the aggregate bucket covers the issue. Unvalued or mixed valued and
 unvalued quantities in the selected lot cannot consume value belonging to another
 lot. Such mixed lot positions are rejected atomically; partial valuation of one
 lot issue is not inferred.
+
+## Moving average and FIFO are separate paths
+
+The moving-average bucket and append-only valuation record below are the
+supported evidence for the documented receive and sale path. The codebase also
+contains a separate `FifoValuationService` and `StockFifoLayer` model for recording
+inward layers and consuming available layers. Their presence does not make
+every inventory workflow FIFO or establish a lot-specific costing policy.
 
 ## Lot expiry restrictions
 

@@ -43,7 +43,7 @@ Target:  configurable metadata   → authorized commands → same typed posting 
 | CQRS | MediatR 12 |
 | Auth | ASP.NET Core Identity (RBAC) |
 | Reports | QuestPDF |
-| AI / ML | ML.NET — demand forecasting + anomaly detection |
+| Forecasting and anomalies | Managed forecasting by default; optional ML.NET SSA and ML.NET anomaly detection |
 | Logging | Serilog (console + rolling file) |
 | API | RESTful with Asp.Versioning.Mvc (URL + header) |
 | Containerization | Docker + Docker Compose |

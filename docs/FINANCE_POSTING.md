@@ -125,21 +125,29 @@ These read posted ledger lines or record reviewer decisions, and never write jou
 - **Customer credit exposure:** open invoices less allocations and posted sales credit notes.
 - **POS receipts:** plain-text rendering of a committed sale, width-limited and control-character safe.
 
-## v1 constraints (declared, tested, forward-compatible)
+## Current constraints and extended posting paths
 
-Whole-unit base stock with integral purchase factors; full-line invoice matching (partial billing = split
-the receipt/delivery); payments fully allocated (advance-to-invoice allocation is a future increment).
-Fixed-asset depreciation is straight-line by whole months only; impairment, revaluation and custody
-transfers are not implemented. Expense claims carry the claimant's name, because no employee master exists.
+Whole-unit base stock and integral purchase factors still apply to the documented
+stock path. Full-line invoice matching is distinct from advance payments:
+`PaymentService` supports explicitly flagged unallocated party advances and
+company-internal transfers between active posting accounts. An advance is not
+an ordinary partially allocated payment. The receivables and payables reports
+have separate allocation and open-balance rules.
 
-## What remains outside the posted core
+The fixed-asset service uses straight-line whole-month depreciation. Do not
+infer impairment, revaluation or custody-transfer support from the register.
+Expense claims store the submitted claimant name; the separate employee
+master in HR does not itself establish a claimant FK or identity binding.
 
-- No tax journals on sales or purchase documents; tax rules compute amounts only.
-- No price lists, serial-number tracking, FIFO or lot costing, or quality holds beyond stock quarantine.
-- No multi-currency journals, intercompany documents, budgets or statutory export packs.
-- No POS offline mode.
-- No separation-of-duties enforcement. Approvals use capability ceilings; the owner has not yet set SoD rules.
-- No draft documents or document editing beyond the workflows listed above. Posted means posted.
+Pricing and tax rules, FIFO layers, budgets, exchange rates and intercompany
+data have separate implementations. None of those types guarantees the
+capability applies to every posting path or has statutory/end-to-end approval.
+See [Inventory valuation](INVENTORY_VALUATION.md) for the cost-path distinction
+and the [parity dashboard](PARITY_DASHBOARD.md) for current limits.
+
+<div class="callout" data-kind="warning">
+  <p><strong>Warning:</strong> Do not treat the internal ledger cash reconciliation as a public classified statement. Posted cash lines can prove net movement and preserve separate gross legs, but the replacement report still needs audited classification, permissions and browser verification.</p>
+</div>
 
 ## Acceptance evidence
 

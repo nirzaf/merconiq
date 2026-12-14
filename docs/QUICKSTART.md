@@ -14,6 +14,10 @@ cd merconiq
 cp .env.example .env
 ```
 
+<div class="callout" data-kind="tip">
+  <p><strong>Tip:</strong> Keep the development override for local evaluation. The deployment guide describes the separate production configuration and recovery requirements.</p>
+</div>
+
 ## 2. Configure local secrets
 
 Set `DB_PASSWORD` and `JWT_SECRET` in `.env`. Use a unique signing secret of at least 32 bytes. For the first sign-in, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` and keep `BOOTSTRAP_ADMIN_TENANT` set to your intended tenant (the example uses `default`). The app does not create administrator accounts on web startup. Never commit `.env`.

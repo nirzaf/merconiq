@@ -13,7 +13,7 @@ The production Docker image targets both `linux/amd64` and `linux/arm64`. Mercon
 
 1. **`managed-moving-average` (Default):**
    - A deterministic, platform-independent algorithm implemented in pure C#.
-   - Does not load external or native C++ ML libraries, guaranteeing 100% portability across all operating systems and architectures.
+   - Does not load external or native C++ ML libraries, so it does not require ML.NET native libraries on deployment targets. Support is limited to platforms validated by the project.
    - Calculates the mean daily sell quantity over a bounded historical window and projects it forward across the requested forecast horizon.
 
 2. **`ssa` (Singular Spectrum Analysis via ML.NET):**
@@ -24,7 +24,7 @@ The production Docker image targets both `linux/amd64` and `linux/arm64`. Mercon
 Forecasting is enabled by default. To disable it, set `Forecasting:Enabled=false` (or `Forecasting__Enabled=false` in environment variables). When disabled:
 - All forecast API endpoints return HTTP 503 Service Unavailable.
 - Scheduled background tenant forecasting tasks skip execution without enumerating tenants.
-- No third-party or external cloud AI services are ever called; all computations occur entirely within the local application database boundary.
+- No third-party or external cloud AI services are ever called; all computations occur in the application process using sales data read from its PostgreSQL database.
 
 ---
 

@@ -2,6 +2,14 @@
 
 const menu = document.querySelector('#docs-menu');
 if (menu && matchMedia('(max-width: 650px)').matches) menu.open = false;
+for (const group of document.querySelectorAll('[data-nav-group]')) {
+  const key = 'merconiq-nav-' + group.dataset.navGroup;
+  const active = group.querySelector('[aria-current="page"]');
+  try { group.open = Boolean(active) || localStorage.getItem(key) !== 'closed'; } catch { /* Keep open. */ }
+  group.addEventListener('toggle', () => {
+    try { localStorage.setItem(key, group.open ? 'open' : 'closed'); } catch { /* Applies for this page. */ }
+  });
+}
 
 const theme = document.querySelector('#theme');
 let preference;
@@ -9,7 +17,7 @@ try { preference = localStorage.getItem('merconiq-docs-theme'); } catch { /* Use
 if (preference === 'dark' || preference === 'light') document.documentElement.dataset.theme = preference;
 theme.hidden = false;
 theme.addEventListener('click', () => {
-  const current = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const current = document.documentElement.dataset.theme || 'dark';
   const next = current === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem('merconiq-docs-theme', next); } catch { /* Applies for this page. */ }
@@ -52,12 +60,15 @@ function openSearch() {
 
 if (typeof dialog.showModal === 'function') {
   opener.hidden = false;
+  if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
+    document.querySelector('#search-key').textContent = 'Ctrl K';
+  }
   opener.addEventListener('click', openSearch);
   query.addEventListener('input', updateSearch);
   dialog.addEventListener('close', () => opener.focus());
   document.addEventListener('keydown', event => {
-    if (event.key === '/' && !event.altKey && !event.ctrlKey && !event.metaKey && !dialog.open &&
-        !event.target.closest('input, textarea, select, [contenteditable]')) {
+    if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey) &&
+        !event.altKey && !event.shiftKey && !event.isComposing && !dialog.open) {
       event.preventDefault();
       openSearch();
     }
@@ -67,7 +78,9 @@ if (typeof dialog.showModal === 'function') {
 const toc = document.querySelector('#toc');
 if (toc) {
   const list = toc.querySelector('ul');
-  for (const heading of document.querySelectorAll('article h2[id], article h3[id]')) {
+  const headings = Array.from(document.querySelectorAll('article h2[id], article h3[id]'));
+  const links = [];
+  for (const heading of headings) {
     const li = document.createElement('li');
     const a = document.createElement('a');
     a.href = '#' + encodeURIComponent(heading.id);
@@ -75,8 +88,33 @@ if (toc) {
     if (heading.tagName === 'H3') a.classList.add('sub');
     li.append(a);
     list.append(li);
+    links.push(a);
   }
-  toc.hidden = !list.children.length;
+  toc.hidden = !links.length;
+  let pending = false;
+  let active = -1;
+  function updateActive() {
+    pending = false;
+    let current = 0;
+    for (let i = 0; i < headings.length; i++) {
+      if (headings[i].getBoundingClientRect().top <= 118) current = i;
+      else break;
+    }
+    if (current !== active) {
+      if (links[active]) links[active].removeAttribute('aria-current');
+      if (links[current]) links[current].setAttribute('aria-current', 'location');
+      active = current;
+    }
+  }
+  function queueActive() {
+    if (!pending) { pending = true; requestAnimationFrame(updateActive); }
+  }
+  if (links.length) {
+    updateActive();
+    addEventListener('scroll', queueActive, {passive:true});
+    addEventListener('resize', queueActive);
+    addEventListener('hashchange', queueActive);
+  }
 }
 
 if (navigator.clipboard) {

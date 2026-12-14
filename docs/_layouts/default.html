@@ -13,7 +13,7 @@
   <header class="top"><div class="top-inner">
     <a class="brand" href="{{ '/' | relative_url }}" aria-label="Merconiq documentation home"><span class="mark" aria-hidden="true">M</span> Merconiq <small>DOCS</small></a>
     <div class="top-actions">
-      <button id="search-open" class="quiet" type="button" hidden>Search docs <kbd>/</kbd></button>
+      <button id="search-open" class="quiet" type="button" aria-keyshortcuts="Meta+K Control+K" hidden>Search docs <kbd id="search-key" aria-hidden="true">⌘ K</kbd></button>
       <button id="theme" class="quiet icon" type="button" aria-label="Switch color theme" hidden>◐</button>
       <a class="github" href="https://github.com/nirzaf/merconiq">GitHub <span aria-hidden="true">↗</span></a>
     </div>
@@ -21,9 +21,9 @@
   <div class="frame">
     <aside class="rail"><details id="docs-menu" open><summary>Documentation menu</summary><nav aria-label="Documentation">
       {% for group in site.data.navigation %}
-      <div class="nav-group"><p>{{ group.title }}</p>
+      <details class="nav-group" data-nav-group="{{ group.title | slugify }}" open><summary>{{ group.title }}</summary><div class="nav-links">
         {% for item in group.pages %}<a href="{{ item[1] | relative_url }}" data-doc-index data-description="{{ item[2] | escape }}" data-group="{{ group.title | escape }}"{% if page.url == item[1] or item[1] == '/' and page.url == '/index.html' %} aria-current="page"{% endif %}>{{ item[0] }}</a>{% endfor %}
-      </div>{% endfor %}
+      </div></details>{% endfor %}
     </nav></details></aside>
     <main id="main" tabindex="-1" class="{% if page.landing %}landing{% else %}document{% endif %}">
       {% unless page.landing %}<div class="breadcrumb"><a href="{{ '/' | relative_url }}">Docs</a> <span aria-hidden="true">/</span> <span>{{ page.title | escape }}</span></div>{% endunless %}

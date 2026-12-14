@@ -44,7 +44,7 @@ POST /api/v1/auth/token
 Host: tenant.example
 Content-Type: application/json
 
-{"username":"user@example.com","password":"Password1"}
+{"username":"user@example.com","password":"<your configured password>"}
 ```
 
 A successful response is an unwrapped object containing a JWT and its expiry:
@@ -776,3 +776,29 @@ journal sources are in `docs/FINANCE_POSTING.md`.
 | `GET /crm/pipeline` | `View` | Count and expected value by stage, with the open value. |
 
 Account, fiscal and posting responses keep their existing fields; new fields are additive.
+
+
+## HR, payroll and manufacturing
+
+These representative endpoints are based on the current controller routes.
+All paths below are relative to `/api/v1/companies/{companyId}`. The capability
+is checked against the route company, not just the caller's role name.
+
+| Method and path | Capability | Purpose |
+| --- | --- | --- |
+| `POST /hr/employees` | Edit | Create an employee. |
+| `POST /hr/leave-requests` | Edit | Submit an employee leave request. |
+| `POST /hr/leave-requests/{leaveRequestId}/decision` | Approve | Decide the submitted leave request. |
+| `GET /hr/me` | View | Read the current linked employee profile. |
+| `POST /payroll/pay-runs` | Approve | Create a pay run. |
+| `POST /payroll/pay-runs/{payRunId}/posting` | Post | Post a pay run. |
+| `GET /payroll/pay-runs/{payRunId}/settlement` | View | Read the settlement report. |
+| `POST /payroll/pay-runs/{payRunId}/reversal` | Administer | Reverse a posted run through the service. |
+| `POST /manufacturing/boms` | Edit | Create a bill of materials. |
+| `POST /manufacturing/work-orders/{workOrderId}/release` | Approve | Release a work order. |
+| `POST /manufacturing/work-orders/{workOrderId}/completion` | Post | Complete a work order. |
+| `GET /manufacturing/work-orders/{workOrderId}/material-proposal` | View | Read the materials proposal for the work order. |
+
+<div class="callout" data-kind="note">
+  <p><strong>Note:</strong> Endpoint availability does not establish a dedicated operator screen or complete module parity. Use the development OpenAPI document at <code>/swagger/v1/swagger.json</code> for request and response schemas for your checkout.</p>
+</div>
