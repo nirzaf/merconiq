@@ -331,7 +331,9 @@ relicense those components.
 
 ## Sponsors
 
-**Gold Sponsor:** Quadrate Tech Solutions
+<a href="https://quadrate.lk/"><img src="https://quadrate.lk/logo.svg" width="72" height="72" alt="Quadrate Tech Solutions"></a>
+
+**Gold Sponsor:** [Quadrate Tech Solutions](https://quadrate.lk/) · [quadrate.lk](https://quadrate.lk/)
 
 ## Acknowledgements
 
