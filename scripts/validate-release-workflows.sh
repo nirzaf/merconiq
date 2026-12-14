@@ -36,6 +36,17 @@ grep -Fq 'type=raw,value=sha-${{ steps.candidate.outputs.candidate_sha }},priori
 grep -Fq 'sha-${CANDIDATE_SHA}' "$RELEASE_WORKFLOW" \
   || fail 'Release workflow does not verify the immutable full-SHA image tag'
 
+# OCI downloads must resolve unambiguously, while promotion retains master and semver aliases.
+grep -Fxq '          tags: ${{ env.IMAGE }}:sha-${{ steps.candidate.outputs.candidate_sha }}' "$DOCKER_WORKFLOW" \
+  || fail 'staged OCI output must have only the immutable source name'
+! grep -Fxq '          tags: ${{ steps.meta.outputs.tags }}' "$DOCKER_WORKFLOW" \
+  || fail 'release aliases must not be attached to the staged OCI archive'
+for pattern in 'type=ref,event=branch' 'type=raw,value=latest' 'type=semver,pattern={{version}}' \
+  'type=semver,pattern={{major}}.{{minor}}' 'type=semver,pattern={{major}}' \
+  'CANDIDATE_TAGS: ${{ needs.stage-image.outputs.tags }}'; do
+  grep -Fq "$pattern" "$DOCKER_WORKFLOW" || fail "missing promotion metadata: $pattern"
+done
+
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEST_DIR"' EXIT
 git init --bare "$TEST_DIR/remote.git" >/dev/null

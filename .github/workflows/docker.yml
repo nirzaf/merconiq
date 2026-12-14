@@ -147,7 +147,8 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/candidate.tar
           push: false
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
+          # Multi-name OCI exports produce an ambiguous index; apply release aliases only during promotion.
+          tags: ${{ env.IMAGE }}:sha-${{ steps.candidate.outputs.candidate_sha }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -28,6 +28,7 @@ def blob(digest):
     return json.loads(raw)
 top = json.loads((root / 'index.json').read_bytes())['manifests']
 assert len(top) == 1 and top[0]['digest'] == digest, 'unexpected OCI index'
+assert top[0].get('annotations', {}).get('org.opencontainers.image.ref.name') == 'sha-' + source, 'unexpected OCI archive tag'
 items = blob(digest)['manifests']
 children = [i for i in items if i.get('platform', {}).get('os') == 'linux']
 assert sorted(i['platform']['architecture'] for i in children) == ['amd64', 'arm64']
