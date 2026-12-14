@@ -40,5 +40,5 @@ If startup fails, check the Compose status and web/database logs. Fix the report
 
 - Read the [user guide](USER_GUIDE.md) to start working with the application.
 - Read the [API reference](API.md) before building integrations.
-- For a native build, use the SDK pin in [global.json](https://github.com/nirzaf/merconiq/blob/master/global.json) and follow [local development setup](https://github.com/nirzaf/merconiq#manual-setup).
+- For a native build, use the SDK pin in [global.json](https://github.com/nirzaf/merconiq/blob/master/global.json) and follow [local development setup](DEVELOPERS.md#run-with-a-local-net-sdk).
 - For release images, start with [GitHub Releases](https://github.com/nirzaf/merconiq/releases) and [verify the image digest](IMAGE_PROVENANCE.md).

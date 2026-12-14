@@ -2,332 +2,35 @@
 
 **Build anything. Manage everything. Powered by .NET.**
 
-Merconiq is building an MIT-licensed, self-hosted .NET alternative to **Frappe and ERPNext**.
+Merconiq is an MIT-licensed, self-hosted .NET project building an alternative to Frappe and ERPNext. It uses .NET 11, C# 15, Blazor, MudBlazor and PostgreSQL.
 
-[Documentation](https://nirzaf.github.io/merconiq/) · [Quickstart](docs/QUICKSTART.md) · [Parity dashboard](docs/PARITY_DASHBOARD.md) · [Releases](https://github.com/nirzaf/merconiq/releases)
+- **[Merconiq Framework](docs/FRAMEWORK.md):** Aiming for a metadata-driven, low-code application framework. The current host has reusable services; it does not yet ship a general-purpose framework SDK.
+- **[Merconiq ERP](docs/ERP.md):** Inventory and procurement workflows are available. Finance and other modules are at different stages; full ERPNext parity is a goal, not a claim.
 
-| Product | Direction | Current reality |
-| --- | --- | --- |
-| **[Merconiq Framework](docs/FRAMEWORK.md)** | A metadata-driven, low-code framework in C# and .NET targeting comprehensive Frappe functional parity. | Reusable services, authorization and compile-time seams ship inside the current host. The general metadata tooling and public SDK are not released. |
-| **[Merconiq ERP](docs/ERP.md)** | An application powered by Merconiq Framework, targeting 100% ERPNext functional parity, including Frappe HR, CRM, Helpdesk and Webshop capabilities. | Inventory and procurement have operator workflows; backend evidence covers selected finance and extended ERP flows. Coverage varies, and full parity is not claimed. |
+[Documentation site](https://nirzaf.github.io/merconiq/) · [Releases](https://github.com/nirzaf/merconiq/releases) · [Changelog](CHANGELOG.md)
 
-## Find your guide
+## Getting started
 
-| If you want to… | Start here |
+Follow the **[Docker Quickstart](docs/QUICKSTART.md)** to run Merconiq locally and create the first administrator. Use [developer onboarding](docs/DEVELOPERS.md#run-with-a-local-net-sdk) for a native .NET setup.
+
+| I want to… | Go to |
 | --- | --- |
-| Run Merconiq or use the application | [Quickstart](docs/QUICKSTART.md) · [User guide](docs/USER_GUIDE.md) |
-| Understand the current and proposed architecture | [Architecture](docs/ARCHITECTURE.md) · [Framework](docs/FRAMEWORK.md) |
-| Build and extend the source | [Developer onboarding](docs/DEVELOPERS.md) · [Contributing](CONTRIBUTING.md) |
-| Integrate or self-host | [API reference](docs/API.md) · [Deployment](docs/DEPLOYMENT.md) |
-| See what is verified and what comes next | [Parity dashboard](docs/PARITY_DASHBOARD.md) · [Roadmap](docs/ROADMAP.md) |
-
-## Hybrid architecture
-
-Merconiq currently runs as one ASP.NET Core host and one PostgreSQL migration
-stream. The target framework adds metadata for forms, custom fields, dynamic
-documents, workflows, reports and applications without turning finance and
-inventory posting into untyped writes.
-
-```text
-Current: Blazor UI / versioned API → typed .NET services → EF Core / PostgreSQL
-Target:  configurable metadata   → authorized commands → same typed posting rules
-```
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Runtime | .NET SDK 11.0.101, C# 15, ASP.NET Core |
-| Database | PostgreSQL 16 + Entity Framework Core 11 |
-| UI | Blazor + MudBlazor 9 |
-| CQRS | MediatR 12 |
-| Auth | ASP.NET Core Identity (RBAC) |
-| Reports | QuestPDF |
-| Forecasting and anomalies | Managed forecasting by default; optional ML.NET SSA and ML.NET anomaly detection |
-| Logging | Serilog (console + rolling file) |
-| API | RESTful with Asp.Versioning.Mvc (URL + header) |
-| Containerization | Docker + Docker Compose |
-| Testing | xUnit, EF Core InMemory for scoped tests, Testcontainers PostgreSQL for relational evidence |
-| CI/CD | GitHub Actions + GHCR |
-
-## Repository Layout
-
-The repository contains only the maintained web application and its supporting projects:
-
-- `Merconiq.Core` — domain entities, services, validators, and CQRS handlers
-- `Merconiq.Infrastructure` — EF Core persistence and integrations
-- `Merconiq.Web` — ASP.NET Core API and Blazor UI
-- `Merconiq.Tests` — unit and integration tests
-
-The former `Merconiq/` WinForms source tree was removed from the repository;
-it is not part of the supported build or deployment path.
-
-## Available today
-
-**Inventory Management**
-- Full CRUD for items, suppliers, locations, and purchase orders
-- Stock operations: receive, transfer between locations, sell
-- Complete transaction history with filtering by date
-
-**Headless API**
-- Versioned RESTful API (`/api/v1/items`, `/api/v1/stock`, `/api/v1/forecast`, `/api/v1/anomalies`)
-- MVC resource controllers and MediatR application handlers
-- URL segment and header-based versioning
-
-**AI-Powered Insights**
-- Demand forecasting per item using the configured implementation (managed moving average by default; ML.NET SSA is an explicit opt-in)
-- Anomaly detection for unusual stock movements (spike/drop detection)
-- Runs locally — zero cloud dependencies
-
-**Role-Based Access**
-- Admin, Manager, and Staff roles
-- Secure login with ASP.NET Core Identity
-
-**Mobile-First UI**
-- MudBlazor component library for responsive design
-- Works on desktop, tablet, and mobile browsers
-
-**PDF Reports**
-- QuestPDF for generating purchase orders and stock reports
-
-## Roadmap and verification
-
-See the [roadmap](docs/ROADMAP.md) and [pinned upstream inventory](docs/ERPNEXT_PARITY_BASELINE.md). Implemented services, verified individual behaviors, partially implemented workflows and future functionality are tracked separately. No parity percentage or production certification is asserted.
-
-## Quick Start
-
-### Docker local development
-
-Follow the [Quickstart](docs/QUICKSTART.md) to set local secrets, apply migrations,
-bootstrap the first administrator explicitly and start the stack. The development
-app is served at `http://localhost:8080`; its Swagger UI is at
-`http://localhost:8080/swagger`.
-
-### Manual Setup
-
-**Prerequisites:** .NET SDK 11.0.101 exactly (the repository pins this in `global.json`), PostgreSQL 16+, and Docker Desktop in Linux-container mode when running the PostgreSQL integration phase.
-
-```bash
-# 1. Create the database
-createdb InventoryDB
-
-# 2. Set the connection string and JWT secret through your shell environment
-export ConnectionStrings__DefaultConnection="Host=localhost;Database=InventoryDB;Username=postgres;Password=$DB_PASSWORD"
-export JwtSettings__Secret="$JWT_SECRET"
-
-# 3. Apply migrations and start the development application
-dotnet ef database update --project src/Merconiq.Infrastructure --startup-project src/Merconiq.Web
-cd src/Merconiq.Web
-dotnet run
-```
-
-Open the HTTP URL printed by `dotnet run` (this repository's launch profile uses `http://localhost:5069`; HTTPS is available only when the local development certificate is configured).
-
-For local Development runs, configure the database connection and JWT secret with ASP.NET User Secrets instead of committing them:
-
-```bash
-dotnet user-secrets init --project src/Merconiq.Web
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Database=InventoryDB;Username=postgres;Password=<local-password>" --project src/Merconiq.Web
-dotnet user-secrets set "JwtSettings:Secret" "<at-least-32-byte-local-secret>" --project src/Merconiq.Web
-dotnet user-secrets set "BootstrapAdmin:TenantId" "default" --project src/Merconiq.Web
-dotnet user-secrets set "BootstrapAdmin:Email" "<admin-email>" --project src/Merconiq.Web
-dotnet user-secrets set "BootstrapAdmin:Password" "<admin-password>" --project src/Merconiq.Web
-```
-
-Run the one-shot bootstrap before the first login, then start the web application normally:
-
-```bash
-dotnet run --project src/Merconiq.Web -- --bootstrap-admin
-dotnet run --project src/Merconiq.Web
-```
-
-## API Reference
-
-All endpoints are prefixed with `/api/v1`.
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/items` | List all items |
-| `GET` | `/items/{id}` | Get item by ID |
-| `GET` | `/stock` | List all stock in hand |
-| `POST` | `/stock/receive` | Receive stock |
-| `GET` | `/forecast/{itemId}` | Demand forecast for an item |
-| `GET` | `/forecast` | Forecast all items |
-| `GET` | `/anomalies` | Detect stock anomalies |
-| `GET` | `/companies/{companyId}/purchase-orders/{purchaseOrderId}/obligations` | Read company-authorized ordered charge-line quantities (View capability) |
-| `POST` | `/organization/companies/import` | Dry-run or apply tenant company master import (tenant Admin required) |
-| `POST` | `/organization/branches/import` | Dry-run or apply company-scoped branch import (Edit capability required) |
-| `POST` | `/organization/locations/import` | Dry-run or apply company-scoped location import (Administer capability required) |
-| `POST` | `/organization/suppliers/import` | Dry-run or apply company-scoped shared supplier import (Edit capability required) |
-| `POST` | `/organization/units/import` | Dry-run or apply company-scoped shared UOM import (tenant Admin and CompanyId required) |
-| `POST` | `/organization/items/import` | Dry-run or apply a company-scoped shared item master CSV import (Edit capability required) |
-
-Master-data imports default to dry-run and use the existing bearer-token API. Every request
-except company creation includes an explicit `CompanyId`; it is an authorization and onboarding
-scope, not an ownership column for shared items, suppliers, or units. Every import requires stable
-`external_id` values, reports row-level `created`, `unchanged`, or `rejected` results, and applies
-no rows when any row is rejected. A valid apply can be replayed safely. CSV headers and synthetic
-examples are documented in [`MASTER_DATA_ONBOARDING.md`](docs/MASTER_DATA_ONBOARDING.md).
-
-The purchase-order obligations view is read-only and reports ordered charge-line quantities only.
-It does not expose or infer receipt, acceptance, rejection, or outstanding quantities. Posted
-GoodsReceipt source-line progress, stock/GRNI posting, supplier returns, AP, and finance handoff
-are separate work.
-
-## Project Structure
-
-```
-src/Merconiq.Web/          # ASP.NET Core MVC + API
-├── Controllers/                        # MVC controllers (Items, Stock, Suppliers, etc.)
-│   └── Api/V1/                         # Versioned API controllers
-├── Views/                              # MudBlazor Razor views
-├── Program.cs                          # App entry point + DI configuration
-
-src/Merconiq.Core/         # Domain layer
-├── Entities/                           # Item, StockTransaction, Supplier, Location, etc.
-├── Interfaces/                         # IItemService, IStockService, IUnitOfWork, etc.
-├── Services/                           # Business logic + ML.NET AI services
-├── Features/                           # MediatR CQRS (Commands, Queries, Handlers)
-└── Models/                             # DTOs (DemandForecastResult, StockAnomaly)
-
-src/Merconiq.Infrastructure/ # Data access
-├── Data/                               # DbContext, migrations, seed data
-└── Repositories/                       # Generic Repository<T> implementation
-
-tests/Merconiq.Tests/        # xUnit test suite
-├── Core/Services/                      # Service unit tests
-├── Core/Handlers/                      # MediatR handler tests
-├── Web/Controllers/                    # Controller tests
-└── Integration/                        # Integration tests (WebApplicationFactory)
-```
-
-## Development
-
-```bash
-dotnet build                              # build solution
-dotnet test                               # run all tests
-dotnet ef migrations add MigrationName    # add migration
-  --project src/Merconiq.Infrastructure
-  --startup-project src/Merconiq.Web
-```
-
-### Multi-operation transactions
-
-Services that perform multiple persistence operations as one business action can use the
-`IUnitOfWork` transaction boundary:
-
-```csharp
-await unitOfWork.BeginTransactionAsync(cancellationToken);
-try
-{
-    // Add or update entities through the repositories.
-    await unitOfWork.CommitTransactionAsync(cancellationToken);
-}
-catch
-{
-    await unitOfWork.RollbackTransactionAsync(cancellationToken);
-    throw;
-}
-```
-
-`CommitTransactionAsync` saves pending changes before committing and rolls back on failure.
-The normal `SaveChangesAsync` path remains available for single-operation service methods.
-
-## Deployment
-
-The Docker Compose production path is deliberately explicit and does not load a
-development override. It keeps PostgreSQL on the private Compose network (no
-host port is published), preserves the `pgdata` and `dataprotection` volumes,
-and requires non-empty database and JWT secrets:
-
-```bash
-cp .env.example .env
-# Edit .env: DB_PASSWORD and JWT_SECRET.
-./scripts/validate-compose.sh production
-docker compose -f docker-compose.yml --profile migrations run --rm migrator
-docker compose -f docker-compose.yml --profile bootstrap run --rm bootstrap-admin
-docker compose -f docker-compose.yml up -d --wait
-```
-
-Before the bootstrap command, set `BOOTSTRAP_ADMIN_TENANT`, `BOOTSTRAP_ADMIN_EMAIL`,
-and `BOOTSTRAP_ADMIN_PASSWORD` in the untracked `.env` file. The command is explicit,
-tenant-bound, safe to repeat, and fails if Identity rejects the supplied credentials.
-Normal production web startup does not create users, roles, sample locations, or other
-sample data. The migrator applies the committed schema before the bootstrap command and
-application start; never commit the administrator password or data-protection keys.
-Keep the `dataprotection` volume across restarts so existing sessions and protected
-values retain their documented behavior.
-
-```bash
-# Publish
-dotnet publish -c Release -o ./publish
-
-# Docker Compose (production; the script selects docker-compose.yml explicitly)
-cp .env.example .env    # set DB_PASSWORD, JWT_SECRET, and one-shot bootstrap settings
-./scripts/deploy.sh --migrate
-
-# Automated deployment script
-./scripts/deploy.sh --build --migrate
-```
-
-The production deployment script applies committed EF migrations through a one-shot SDK migrator before starting the runtime container. The web process does not run migrations on production startup. The CI and Security workflows validate the exact commit before the Docker workflow publishes its image to GitHub Container Registry.
-
-## CI/CD
-
-Every push and pull request to `master` runs an automated pipeline, and tagged releases publish Docker images to GitHub Container Registry and cut a GitHub Release.
-
-### Workflows
-
-| Workflow | File | Trigger | Purpose |
-|----------|------|---------|---------|
-| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | PR + push to `master` | Restore → build → validate architecture, Compose, and release-workflow contracts → run xUnit tests with coverage → upload `coverage-report` artifact. |
-| **Docker** | [`.github/workflows/docker.yml`](.github/workflows/docker.yml) | Push to `master` & `v*.*.*` tags; manual candidate validation | Resolves and revalidates one exact commit, then builds the multi-arch image (`linux/amd64`, `linux/arm64`) → configured name `ghcr.io/nirzaf/merconiq` with commit-specific `sha-<full-commit>` and branch/semver tag aliases. Verify the package and digest before use; tags are pointers. Manual dry runs do not log in or push. |
-| **Pages validation** | [`.github/workflows/pages-validation.yml`](.github/workflows/pages-validation.yml) | Pull requests to `master` that change docs or Pages build files | Builds the documentation with Jekyll and checks the rendered entry page, guide, theme stylesheet, and project base path without deploying. |
-| **GitHub Pages** | [`.github/workflows/pages.yml`](.github/workflows/pages.yml) | Push to `master` when docs, the Pages workflow, or its artifact validator changes | Builds the Markdown documentation with Jekyll, verifies the entry page, guide, theme stylesheet, and project base path, then deploys the rendered `_site` artifact. |
-| **Release** | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Push of `v*.*.*` tag; manual existing-tag validation | Revalidates the exact tag commit, waits for the commit-specific SHA image tag and semver image tag to exist, then cuts a GitHub Release. Use the verified manifest digest as the immutable image identity. Manual dry runs do not create a release. |
-| **Dependabot** | [`.github/dependabot.yml`](.github/dependabot.yml) | Weekly (Mon) | Opens grouped PRs for NuGet, GitHub Actions, and Docker base-image updates. |
-
-### Release flow
-
-Each validated `master` push whose Docker publication completes gets an automated GitHub prerelease named `build-<full-commit>`. The notes record the source SHA and multi-architecture image digest; `commit-history.md` includes all commits reachable from that SHA, including merges. A failed or superseded build does not create a prerelease. This path does not deploy, mark the release as latest, or replace the manual stable semver process below.
-
-1. Bump versions as needed and merge to `master`. The CI and Docker workflows run.
-2. When ready to release, create and push a semver tag:
-   ```bash
-   git tag v1.2.3
-   git push origin v1.2.3
-   ```
-3. The **Release** workflow revalidates the tag’s exact commit and verifies the Docker workflow’s commit-specific `sha-<full-commit>` and `v1.2.3` image tags before creating a GitHub Release. The Docker workflow publishes the multi-arch image with `sha-<full-commit>`, `v1.2.3`, `1.2`, and `1`; `latest` is reserved for `master`. Registry tags are pointers; retain the successful run's manifest digest for an immutable image reference.
-
-To exercise either workflow without publication, use its manual `dry_run` input. A manual Docker candidate may be a branch or existing tag; a manual Release candidate must be an existing `vMAJOR.MINOR.PATCH` tag. Both reject malformed refs and stale remote candidates.
-
-### GitHub Pages
-
-The Pages workflow builds the Markdown files in `docs/` into a rendered Jekyll site and deploys `_site` when documentation changes reach `master`. On a fork, enable **Settings → Pages → Source: GitHub Actions** and configure that fork's own base path. The canonical project URL is `https://nirzaf.github.io/merconiq/`; see the [Documentation Portal](docs/index.md) for guides and live verification.
-
-### Coverage
-
-Test coverage is collected via `coverlet.collector` and uploaded as a build artifact named `coverage-report` (Cobertura XML). Download it from the Actions run to inspect line/branch coverage locally or pipe it into a future Codecov integration.
-
-### Required secrets
-
-All workflows use the default `GITHUB_TOKEN` and require no additional secrets.
-
-### Recommended branch protection
-
-For `master`: require PR + 1 approval, require status checks `build-and-test` and `Docker`, require linear history, and disallow force pushes.
-
-## Contributing
-
-Pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards.
-
-## License
-
-Merconiq-authored material is available under the MIT License; see
-[LICENSE](LICENSE). Third-party packages and copied browser assets retain
-their own licenses and notices. Review [third-party notices](docs/THIRD_PARTY_NOTICES.md)
-before redistributing a built artifact; the repository MIT license does not
-relicense those components.
+| Use the app or import records | [User guide](docs/USER_GUIDE.md) · [Master data](docs/MASTER_DATA_ONBOARDING.md) |
+| Integrate or understand the code | [API reference](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) |
+| Self-host, build or release | [Deployment](docs/DEPLOYMENT.md) · [CI/CD and releases](docs/CI_CD.md) |
+| Contribute | [Contribution guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) |
+
+## Milestones and roadmap
+
+| Milestone | Where it stands |
+| --- | --- |
+| 1. Pin and map upstream scope | [Source versions pinned](docs/ERPNEXT_PARITY_BASELINE.md); the feature inventory is still growing. |
+| 2. Verify core controls | Ledger reconciliation and cash-line evidence verified; [classified reporting remains partial](docs/PARITY_DASHBOARD.md). |
+| 3. Qualify ERP modules | [Inventory and procurement implemented](docs/ERP.md); end-to-end ERP coverage is still expanding. |
+| 4. Build reusable framework features | [In-process extension seam verified](docs/PARITY_DASHBOARD.md); configurable forms, reports and the public SDK remain targets. |
+| 5. Verify companion apps and regional rules | [HR, CRM, Helpdesk, Webshop and country-specific requirements](docs/ROADMAP.md) still need broader implementation and proof. |
+
+See the [full roadmap](docs/ROADMAP.md) and [parity dashboard](docs/PARITY_DASHBOARD.md) for evidence and scope. Milestones are not release dates or a parity percentage.
 
 ## Sponsors
 
@@ -335,8 +38,6 @@ relicense those components.
 
 **Gold Sponsor:** [Quadrate Tech Solutions](https://quadrate.lk/) · [quadrate.lk](https://quadrate.lk/)
 
-## Acknowledgements
+## License
 
-Built on the shoulders of open source: [.NET](https://github.com/dotnet), [PostgreSQL](https://www.postgresql.org/), [MudBlazor](https://mudblazor.com/), [MediatR](https://github.com/jbogard/MediatR), [QuestPDF](https://www.questpdf.com/), [Serilog](https://serilog.net/), [ML.NET](https://dotnet.microsoft.com/apps/machinelearning-ai/ml-dotnet), [xUnit](https://xunit.net/), and many more.
-
-For end-user documentation, see [USER_GUIDE.md](USER_GUIDE.md).
+[MIT](LICENSE) for Merconiq-authored material. Third-party software and assets retain their [own notices and licenses](docs/THIRD_PARTY_NOTICES.md).

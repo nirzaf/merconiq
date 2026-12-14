@@ -236,7 +236,7 @@ Do not turn this simulation into an adoption, responsiveness, or community claim
 
 ## Development Setup
 
-See the [README](README.md#getting-started) for setup instructions.
+Follow the [Docker Quickstart](docs/QUICKSTART.md) or [native .NET setup](docs/DEVELOPERS.md#run-with-a-local-net-sdk).
 
 ## Coding Conventions
 

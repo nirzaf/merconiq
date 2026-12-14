@@ -209,9 +209,9 @@ Bank, CashOnHand, CostOfGoodsSold, SalesRevenue, TaxPayable, Rounding,
 OpeningEquity, StockInTransit) to active, posting-capable company chart
 accounts.
 
-No business document (purchase order, goods receipt, invoice, stock movement)
-posts through this kernel yet, and no financial statement beyond the trial
-balance is served. Journal rows are append-only; corrections are reversals.
+Purchase-order approval does not post a journal. Posted goods receipts,
+invoices, payments and other supported operations use the kernel as described
+below. Journal rows are append-only; corrections are reversals.
 See `docs/FINANCE_POSTING.md` for the full invariants and evidence.
 
 ### Procurement-to-pay and order-to-cash posting APIs
@@ -227,9 +227,12 @@ purchase-order approval and sales-order creation never post. Supplier invoices
 match posted receipt lines exactly once and clear GRNI; payments fully allocate
 against open invoices; deliveries issue valued stock (exact moving-average COGS);
 sales invoices match delivered lines exactly once and recognize revenue and AR.
-The purchase-order obligations view now derives received, rejected and
-outstanding quantities from posted receipt lines, and sales-order progress
-derives from posted delivery lines.
+The company-scoped `GET /api/v1/companies/{companyId}/purchase-orders/{purchaseOrderId}/obligations`
+requires the `View` capability. It shows ordered charge-line quantities,
+received and rejected quantities from posted goods-receipt lines, and outstanding
+quantity (ordered minus received and rejected). Sales-order progress derives
+from posted delivery lines. Use [Master data onboarding](MASTER_DATA_ONBOARDING.md)
+for import routes, authorization scope and replayable CSV examples.
 
 ### Point-of-sale APIs
 

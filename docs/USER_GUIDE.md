@@ -8,7 +8,7 @@ description: End-user guide for the Merconiq.
 
 Welcome to **Merconiq**. This guide is for the people who will actually **use** the application day-to-day to track items, stock levels, suppliers, locations, and purchase orders. It is written in plain language and assumes no technical background.
 
-If you are a developer looking for installation, API, or architecture information, please see the [README on GitHub](https://github.com/nirzaf/merconiq/blob/master/README.md) instead.
+For technical setup, see [Developer onboarding](DEVELOPERS.md), the [API reference](API.md), or [Architecture](ARCHITECTURE.md).
 
 ---
 
@@ -401,4 +401,4 @@ If something is broken, unexpected, or unclear:
 
 ---
 
-*This guide covers the user-facing functionality of Merconiq. For installation, configuration, and developer documentation, see the [README on GitHub](https://github.com/nirzaf/merconiq/blob/master/README.md).*
+*For installation, start with the [Quickstart](QUICKSTART.md). For production configuration and recovery, see [Deployment](DEPLOYMENT.md).*

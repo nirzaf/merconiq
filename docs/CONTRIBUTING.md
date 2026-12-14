@@ -21,3 +21,7 @@ for the public branch, review and merge workflow.
   not public issue comments.
 
 Use [Developer onboarding](DEVELOPERS.md) to set up the pinned SDK and tests.
+
+## Acknowledgements
+
+Built on the shoulders of open source: [.NET](https://github.com/dotnet), [PostgreSQL](https://www.postgresql.org/), [MudBlazor](https://mudblazor.com/), [MediatR](https://github.com/jbogard/MediatR), [QuestPDF](https://www.questpdf.com/), [Serilog](https://serilog.net/), [ML.NET](https://dotnet.microsoft.com/apps/machinelearning-ai/ml-dotnet), [xUnit](https://xunit.net/), and many more.

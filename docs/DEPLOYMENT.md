@@ -20,10 +20,33 @@ to the controlled production workflow, not the local development override.
   one-shot administrator bootstrap settings from the committed environment example.
 - Protect the PostgreSQL and Data Protection volumes. Rehearse the
   [backup and restore procedure](BACKUP_RESTORE.md) before upgrading.
-- Use the [production runbook](https://github.com/nirzaf/merconiq#deployment)
-  to validate Compose, apply migrations, explicitly bootstrap the administrator
-  and start the web service. Do not publish the database port or use the
-  development override in production.
+- Do not expose the database port or use the development override in production.
+
+## Validate, migrate and start
+
+From a reviewed checkout, create the private environment file and set
+`DB_PASSWORD`, `JWT_SECRET`, `BOOTSTRAP_ADMIN_TENANT`, `BOOTSTRAP_ADMIN_EMAIL`
+and `BOOTSTRAP_ADMIN_PASSWORD` before the first deployment:
+
+```bash
+cp .env.example .env
+# Configure required secrets and one-shot bootstrap values before continuing.
+./scripts/validate-compose.sh production
+docker compose -f docker-compose.yml --profile migrations run --rm migrator
+docker compose -f docker-compose.yml --profile bootstrap run --rm bootstrap-admin
+docker compose -f docker-compose.yml up -d --wait
+```
+
+The bootstrap is explicit and tenant-bound. Standard production startup
+does not create users or sample data and does not run EF migrations.
+Keep the `pgdata` and `dataprotection` volumes across restarts to preserve the
+database, sessions and protected values. Never commit credentials or keys.
+
+For an already bootstrapped deployment, `./scripts/deploy.sh --migrate`
+uses only the production Compose file, applies committed migrations via the
+SDK migrator, and starts the app. Add `--build` only when you intend a local
+no-cache build. The script does not bootstrap the administrator. See
+[CI/CD and releases](CI_CD.md) before relying on a published image.
 
 ## Verify afterward
 

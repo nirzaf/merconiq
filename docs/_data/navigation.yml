@@ -31,6 +31,7 @@
     - [Developer onboarding, /DEVELOPERS.html, Build test and develop extensions]
     - [Contributing, /CONTRIBUTING.html, Contributor workflow and documentation standards]
     - [Deployment, /DEPLOYMENT.html, Self-host production migrations and immutable images]
+    - [CI/CD and releases, /CI_CD.html, Build tests coverage exact commit verification and package publication]
 - title: Evidence and project history
   pages:
     - [ERPNext parity baseline, /ERPNEXT_PARITY_BASELINE.html, Current verification status and remaining scope]

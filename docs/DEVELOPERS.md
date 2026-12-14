@@ -46,6 +46,39 @@ RUN_POSTGRES_TESTS=true dotnet test tests/Merconiq.Tests/Merconiq.Tests.csproj \
 For a runnable stack and first administrator, use the [Quickstart](QUICKSTART.md).
 For a public contribution, follow [Contributing](CONTRIBUTING.md).
 
+## Run with a local .NET SDK
+
+For Docker-based evaluation use [Quickstart](QUICKSTART.md). For a native
+development setup, install the pinned SDK, PostgreSQL 16 and the EF Core command
+line tool matching the project. Run these examples from the repository root
+against a disposable local database:
+
+```bash
+createdb InventoryDB
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Database=InventoryDB;Username=postgres;Password=<local-password>" --project src/Merconiq.Web
+dotnet user-secrets set "JwtSettings:Secret" "<unique-at-least-32-byte-local-secret>" --project src/Merconiq.Web
+dotnet user-secrets set "BootstrapAdmin:TenantId" "default" --project src/Merconiq.Web
+dotnet user-secrets set "BootstrapAdmin:Email" "<local-admin-email>" --project src/Merconiq.Web
+dotnet user-secrets set "BootstrapAdmin:Password" "<local-admin-password>" --project src/Merconiq.Web
+ASPNETCORE_ENVIRONMENT=Development dotnet ef database update \
+  --project src/Merconiq.Infrastructure --startup-project src/Merconiq.Web
+dotnet run --project src/Merconiq.Web --launch-profile http -- --bootstrap-admin
+dotnet run --project src/Merconiq.Web --launch-profile http
+```
+
+Replace placeholders locally; never commit secrets. Open the URL printed by
+the host (the HTTP development profile uses `http://localhost:5069`).
+The HTTPS profile needs a trusted local certificate. For source code
+navigation, [Architecture](ARCHITECTURE.md#allowed-dependency-direction)
+describes all four projects and their dependency rules.
+
+To scaffold a reviewed schema change, use the existing migration stream:
+
+```bash
+ASPNETCORE_ENVIRONMENT=Development dotnet ef migrations add MigrationName \
+  --project src/Merconiq.Infrastructure --startup-project src/Merconiq.Web
+```
+
 ## Extend the codebase today
 
 1. Find the owning capability in [Architecture](ARCHITECTURE.md).
@@ -60,3 +93,13 @@ For a public contribution, follow [Contributing](CONTRIBUTING.md).
 
 The fixture is not a supported plug-in API. Dynamic application packaging,
 public extension contracts and an SDK are [framework goals](FRAMEWORK.md).
+
+
+## Multi-operation transactions
+
+Use the existing `IUnitOfWork` when multiple persistence operations form one
+business action. Begin inside the owning application operation, commit once,
+and roll back on failure. The commit saves pending changes before completing
+the transaction. Use the ordinary save path when an operation does not require
+its own broader transaction. Finance and inventory extensions must use the
+existing authorized posting commands rather than write ledger or stock rows directly.
