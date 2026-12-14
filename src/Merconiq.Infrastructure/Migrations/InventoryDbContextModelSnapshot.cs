@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261214164719_AddLedgerCashScopes";
+        public override string LastMigrationId => "20261214174739_AddLedgerCashDecisions";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -3754,6 +3754,78 @@ namespace Merconiq.Infrastructure.Migrations
                     b.ToTable("LeaveRequests", null, t =>
                         {
                             t.HasCheckConstraint("CK_LeaveRequests_Range", "\"EndDate\" >= \"StartDate\" AND \"Days\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerCashDecision", b =>
+                {
+                    var id = b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Category")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("JournalLineId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LedgerCashScopeId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("clock_timestamp()");
+
+                    b.Property<long?>("SupersedesDecisionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JournalLineId", "CompanyId", "TenantId");
+
+                    b.HasIndex("LedgerCashScopeId", "CompanyId", "TenantId");
+
+                    b.HasIndex("SupersedesDecisionId", "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId");
+
+                    b.HasIndex("TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId", "RecordedAt");
+
+                    b.HasIndex(new[] { "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId" }, "UX_LedgerCashDecision_Original")
+                        .IsUnique()
+                        .HasFilter("\"SupersedesDecisionId\" IS NULL");
+
+                    b.HasIndex(new[] { "SupersedesDecisionId" }, "UX_LedgerCashDecision_Successor")
+                        .IsUnique()
+                        .HasFilter("\"SupersedesDecisionId\" IS NOT NULL");
+
+                    b.ToTable("LedgerCashDecisions", t =>
+                        {
+                            t.HasCheckConstraint("CK_LedgerCashDecision_Attribution", "length(btrim(\"ActorId\")) > 0 AND length(btrim(\"Reason\")) > 0");
+
+                            t.HasCheckConstraint("CK_LedgerCashDecision_Category", "\"Category\" IN ('Operating', 'Investing', 'Financing')");
+
+                            t.HasCheckConstraint("CK_LedgerCashDecision_Original", "\"SupersedesDecisionId\" IS NOT NULL OR \"Category\" IS NOT NULL");
                         });
                 });
 
@@ -9829,6 +9901,29 @@ namespace Merconiq.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerCashDecision", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.JournalLine", null)
+                        .WithMany()
+                        .HasForeignKey("JournalLineId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.LedgerCashScope", null)
+                        .WithMany()
+                        .HasForeignKey("LedgerCashScopeId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.LedgerCashDecision", null)
+                        .WithMany()
+                        .HasForeignKey("SupersedesDecisionId", "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId")
+                        .HasPrincipalKey("Id", "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Merconiq.Core.Entities.LedgerCashScope", b =>

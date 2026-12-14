@@ -132,6 +132,7 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<JournalLine> JournalLines { get; set; } = null!;
 
     /// <summary>Company posting-policy role-to-account mappings.</summary>
+    public DbSet<LedgerCashDecision> LedgerCashDecisions { get; set; } = null!;
     public DbSet<LedgerCashScope> LedgerCashScopes { get; set; } = null!;
     public DbSet<LedgerCashScopeAccount> LedgerCashScopeAccounts { get; set; } = null!;
     public DbSet<CompanyAccountMapping> CompanyAccountMappings { get; set; } = null!;
@@ -2210,6 +2211,46 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
                 .WithMany()
                 .HasForeignKey(line => new { line.CompanyId, line.TenantId })
                 .HasPrincipalKey(company => new { company.Id, company.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LedgerCashDecision>(entity =>
+        {
+            entity.HasQueryFilter(decision => decision.TenantId == CurrentTenantId);
+            entity.Property(decision => decision.TenantId).HasMaxLength(64).IsRequired();
+            entity.Property(decision => decision.ActorId).HasMaxLength(450).IsRequired();
+            entity.Property(decision => decision.Reason).HasMaxLength(500).IsRequired();
+            entity.Property(decision => decision.RecordedAt).HasDefaultValueSql("clock_timestamp()");
+            entity.Property(decision => decision.Category).HasConversion<string>().HasMaxLength(16);
+            entity.ToTable(table =>
+            {
+                table.HasCheckConstraint("CK_LedgerCashDecision_Category",
+                    "\"Category\" IN ('Operating', 'Investing', 'Financing')");
+                table.HasCheckConstraint("CK_LedgerCashDecision_Original",
+                    "\"SupersedesDecisionId\" IS NOT NULL OR \"Category\" IS NOT NULL");
+                table.HasCheckConstraint("CK_LedgerCashDecision_Attribution",
+                    "length(btrim(\"ActorId\")) > 0 AND length(btrim(\"Reason\")) > 0");
+            });
+            entity.HasIndex(decision => new { decision.TenantId, decision.CompanyId, decision.LedgerCashScopeId,
+                decision.JournalLineId }, "UX_LedgerCashDecision_Original")
+                .IsUnique().HasFilter("\"SupersedesDecisionId\" IS NULL");
+            entity.HasIndex(decision => decision.SupersedesDecisionId, "UX_LedgerCashDecision_Successor")
+                .IsUnique().HasFilter("\"SupersedesDecisionId\" IS NOT NULL");
+            entity.HasIndex(decision => new { decision.TenantId, decision.CompanyId, decision.LedgerCashScopeId,
+                decision.JournalLineId, decision.RecordedAt });
+            entity.HasOne<LedgerCashScope>().WithMany()
+                .HasForeignKey(decision => new { decision.LedgerCashScopeId, decision.CompanyId, decision.TenantId })
+                .HasPrincipalKey(scope => new { scope.Id, scope.CompanyId, scope.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<JournalLine>().WithMany()
+                .HasForeignKey(decision => new { decision.JournalLineId, decision.CompanyId, decision.TenantId })
+                .HasPrincipalKey(line => new { line.Id, line.CompanyId, line.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<LedgerCashDecision>().WithMany()
+                .HasForeignKey(decision => new { decision.SupersedesDecisionId, decision.TenantId, decision.CompanyId,
+                    decision.LedgerCashScopeId, decision.JournalLineId })
+                .HasPrincipalKey(decision => new { decision.Id, decision.TenantId, decision.CompanyId,
+                    decision.LedgerCashScopeId, decision.JournalLineId })
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

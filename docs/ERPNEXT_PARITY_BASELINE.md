@@ -72,3 +72,17 @@ receipt commit together. Retries by the same currently authorized actor with the
 same effective dates and account set return the existing sealed revision without
 another receipt. No role provisioning, HTTP endpoint, report migration, or change
 to the existing cash-flow output is provided by this slice.
+
+### Durable cash classification history
+
+The cash decision schema starts empty. A recorded decision belongs to one
+published scope and one same-tenant, same-company journal line. PostgreSQL
+rejects a noncash, out-of-period or wholly in-scope transfer line. Each line
+in a scope has one original classification and at most one successor per
+record. Corrections and withdrawals append facts; an already withdrawn
+decision cannot be withdrawn again. PostgreSQL records the timestamp and
+refuses edits, deletion or downgrade while recorded decisions exist.
+
+This slice stores an actor identifier and reason, but does not grant or verify
+approval authority for writing decisions. No public writer, report integration,
+legacy backfill or automatic reversal classification is enabled.
