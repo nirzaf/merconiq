@@ -329,6 +329,10 @@ their own licenses and notices. Review [third-party notices](docs/THIRD_PARTY_NO
 before redistributing a built artifact; the repository MIT license does not
 relicense those components.
 
+## Sponsors
+
+**Gold Sponsor:** Quadrate Tech Solutions
+
 ## Acknowledgements
 
 Built on the shoulders of open source: [.NET](https://github.com/dotnet), [PostgreSQL](https://www.postgresql.org/), [MudBlazor](https://mudblazor.com/), [MediatR](https://github.com/jbogard/MediatR), [QuestPDF](https://www.questpdf.com/), [Serilog](https://serilog.net/), [ML.NET](https://dotnet.microsoft.com/apps/machinelearning-ai/ml-dotnet), [xUnit](https://xunit.net/), and many more.
