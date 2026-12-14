@@ -174,6 +174,13 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
         detailed.JournalMovements.Where(entry => entry.NetMovement == 0m)
             .Select(entry => (entry.CashDebit, entry.JournalDebit, entry.IsEntirelyWithinCashScope))
             .Should().Equal((75m, 75m, true), (40m, 80m, false));
+        var compound = detailed.JournalMovements.Single(entry => entry.JournalDebit == 80m);
+        compound.CashLines.Select(line => (line.LineNumber, line.ChartOfAccountId, line.Debit, line.Credit))
+            .Should().Equal((2, accounts["1000"], 0m, 40m), (3, till.Id, 40m, 0m));
+        var ledgerLineIds = detailed.JournalMovements.SelectMany(entry => entry.CashLines)
+            .Select(line => line.JournalLineId).ToArray();
+        ledgerLineIds.Should().OnlyContain(id => id > 0);
+        ledgerLineIds.Should().OnlyHaveUniqueItems();
         detailed.JournalMovements.Should().OnlyContain(entry => entry.PostingDate == day && entry.ReversalOfJournalEntryId == null);
 
         var otherCompany = await CreateCompanyAsync(tenantId, "CASH-OTHER");
@@ -231,9 +238,17 @@ public sealed class FinanceStatementRollupsPostgreSqlTests
 
         var detailed = await service.ReadLedgerCashEvidenceAsync(companyId, saleDate, reversalDate, [cashAccount]);
         detailed.Reconciliation.Should().BeEquivalentTo(combined);
-        detailed.JournalMovements.Should().Equal(
-            new LedgerCashJournalMovement(posted.JournalEntryId, saleDate, null, 120m, 0m, 120m, 120m),
-            new LedgerCashJournalMovement(reversal.JournalEntryId, reversalDate, posted.JournalEntryId, 0m, 120m, 120m, 120m));
+        detailed.JournalMovements
+            .Select(entry => (entry.JournalEntryId, entry.PostingDate, entry.ReversalOfJournalEntryId,
+                entry.CashDebit, entry.CashCredit, entry.JournalDebit, entry.JournalCredit))
+            .Should().Equal(
+                (posted.JournalEntryId, saleDate, null, 120m, 0m, 120m, 120m),
+                (reversal.JournalEntryId, reversalDate, posted.JournalEntryId, 0m, 120m, 120m, 120m));
+        var originalLine = detailed.JournalMovements[0].CashLines.Should().ContainSingle().Which;
+        var reversalLine = detailed.JournalMovements[1].CashLines.Should().ContainSingle().Which;
+        reversalLine.JournalLineId.Should().NotBe(originalLine.JournalLineId);
+        reversalLine.ChartOfAccountId.Should().Be(originalLine.ChartOfAccountId);
+        (reversalLine.Debit, reversalLine.Credit).Should().Be((originalLine.Credit, originalLine.Debit));
     }
 
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);

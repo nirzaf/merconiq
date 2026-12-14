@@ -101,7 +101,10 @@ public sealed class BankingFeedService(
         var opening = accounts.Select(account => new
         {
             IsOpening = true,
-            Id = account.Id,
+            AccountId = account.Id,
+            JournalId = (int?)null,
+            LineId = (int?)null,
+            LineNumber = (int?)null,
             Date = (DateOnly?)null,
             ReversalOf = (int?)null,
             Debit = lines.Where(line => line.ChartOfAccountId == account.Id && line.JournalEntry.PostingDate < fromDate)
@@ -112,24 +115,19 @@ public sealed class BankingFeedService(
         });
         var movements = lines
             .Where(line => line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate)
-            .GroupBy(line => new
-            {
-                line.JournalEntryId,
-                line.JournalEntry.PostingDate,
-                line.JournalEntry.ReversalOfJournalEntryId,
-                line.JournalEntry.TotalDebit,
-                line.JournalEntry.TotalCredit
-            })
-            .Select(group => new
+            .Select(line => new
             {
                 IsOpening = false,
-                Id = group.Key.JournalEntryId,
-                Date = (DateOnly?)group.Key.PostingDate,
-                ReversalOf = group.Key.ReversalOfJournalEntryId,
-                Debit = group.Sum(line => line.Debit),
-                Credit = group.Sum(line => line.Credit),
-                JournalDebit = group.Key.TotalDebit,
-                JournalCredit = group.Key.TotalCredit
+                AccountId = line.ChartOfAccountId,
+                JournalId = (int?)line.JournalEntryId,
+                LineId = (int?)line.Id,
+                LineNumber = (int?)line.LineNumber,
+                Date = (DateOnly?)line.JournalEntry.PostingDate,
+                ReversalOf = line.JournalEntry.ReversalOfJournalEntryId,
+                line.Debit,
+                line.Credit,
+                JournalDebit = line.JournalEntry.TotalDebit,
+                JournalCredit = line.JournalEntry.TotalCredit
             });
 
         // A single SQL snapshot keeps the opening balances, scoped-account validation
@@ -139,8 +137,15 @@ public sealed class BankingFeedService(
         EnsureCashAccountsFound(openingRows.Length, selected.Length);
 
         var journalMovements = evidence.Where(row => !row.IsOpening)
-            .Select(row => new LedgerCashJournalMovement(row.Id, row.Date!.Value, row.ReversalOf,
-                row.Debit, row.Credit, row.JournalDebit, row.JournalCredit))
+            .GroupBy(row => new { row.JournalId, row.Date, row.ReversalOf, row.JournalDebit, row.JournalCredit })
+            .Select(group => new LedgerCashJournalMovement(group.Key.JournalId!.Value, group.Key.Date!.Value,
+                group.Key.ReversalOf, group.Sum(row => row.Debit), group.Sum(row => row.Credit),
+                group.Key.JournalDebit, group.Key.JournalCredit)
+            {
+                CashLines = group.OrderBy(row => row.LineNumber)
+                    .Select(row => new LedgerCashLineEvidence(row.LineId!.Value, row.LineNumber!.Value,
+                        row.AccountId, row.Debit, row.Credit)).ToArray()
+            })
             .OrderBy(row => row.PostingDate).ThenBy(row => row.JournalEntryId).ToArray();
         var openingBalance = openingRows.Sum(row => row.Debit);
         return new LedgerCashEvidence(

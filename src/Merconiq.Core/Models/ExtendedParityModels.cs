@@ -108,6 +108,14 @@ public sealed record LedgerCashReconciliation(
     public decimal NetMovement => ClosingBalance - OpeningBalance;
 }
 
+/// <summary>An immutable cash line that a reviewed allocation can reference directly.</summary>
+public sealed record LedgerCashLineEvidence(
+    int JournalLineId,
+    int LineNumber,
+    int ChartOfAccountId,
+    decimal Debit,
+    decimal Credit);
+
 /// <summary>Posted cash legs for one journal before any cash-flow classification.</summary>
 public sealed record LedgerCashJournalMovement(
     int JournalEntryId,
@@ -118,6 +126,7 @@ public sealed record LedgerCashJournalMovement(
     decimal JournalDebit,
     decimal JournalCredit)
 {
+    public IReadOnlyList<LedgerCashLineEvidence> CashLines { get; init; } = Array.Empty<LedgerCashLineEvidence>();
     public decimal NetMovement => CashDebit - CashCredit;
 
     // A zero cash net can still hide offsetting cash and noncash legs on a compound journal.
