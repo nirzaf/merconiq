@@ -396,9 +396,14 @@ public sealed class BankingFeedService(
         return result;
     }
 
-    /// <summary>Checks exact depreciation evidence under the caller's write transaction.
+    /// <summary>Revalidates exact evidence before recording a review in the caller's write transaction.</summary>
+    public Task<DepreciationCandidateChoice?> RecheckDepreciationCandidateForWriteAsync(
+        int companyId, int scopeRevisionId, int lineId, CancellationToken cancellationToken = default) =>
+        RecheckDepreciationCandidateInTransactionAsync(companyId, scopeRevisionId, lineId, cancellationToken);
+
+    /// <summary>Checks exact depreciation evidence under the caller's PostgreSQL transaction.
     /// Eligibility is checked again by the database when recording the decision.</summary>
-    public async Task<DepreciationCandidateChoice?> RecheckDepreciationCandidateForWriteAsync(
+    public async Task<DepreciationCandidateChoice?> RecheckDepreciationCandidateInTransactionAsync(
         int companyId, int scopeRevisionId, int lineId, CancellationToken cancellationToken = default)
     {
         if (companyId <= 0 || scopeRevisionId <= 0 || lineId <= 0)

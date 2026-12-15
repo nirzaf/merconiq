@@ -76,6 +76,43 @@ internal sealed class DepreciationReviewService(
             banking => banking.ReadScopedDepreciationBridgePreviewAsync(companyId, scopeId, fromDate,
                 throughDate, cutoff, selectedLineIds, cancellationToken), cancellationToken);
 
+    // A historical report cutoff is not a safe predecessor for recording a new decision.
+    internal Task<DepreciationReviewContext?> GetCurrentReviewAsync(ClaimsPrincipal principal, int companyId,
+        int scopeId, int lineId, int expectedJournalId, CancellationToken cancellationToken = default)
+    {
+        if (scopeId <= 0 || lineId <= 0 || expectedJournalId <= 0)
+            throw new ArgumentException("Supply a published scope, exact line and exact journal.");
+
+        return ReadDatabaseWithApprovalAsync<DepreciationReviewContext?>(principal, companyId, async (db, services) =>
+        {
+            var banking = new BankingFeedService(db, services.GetRequiredService<ILogger<BankingFeedService>>());
+            DepreciationReviewContext? result = null;
+            await new UnitOfWork(db).ExecuteInReadSnapshotAsync(async () =>
+            {
+                // Reset on a transient transaction retry rather than returning a stale result.
+                result = null;
+                var evidence = await banking.RecheckDepreciationCandidateInTransactionAsync(companyId, scopeId, lineId,
+                    cancellationToken);
+                if (evidence is null || evidence.JournalEntryId != expectedJournalId)
+                    return;
+
+                var review = await CurrentReview(db, companyId, scopeId, lineId)
+                    .Select(row => new DepreciationLatestReview(row.Id, row.Approved, row.RecordedAt))
+                    .SingleOrDefaultAsync(cancellationToken);
+                result = new DepreciationReviewContext(companyId, scopeId, evidence, review);
+            }, cancellationToken);
+            return result;
+        }, cancellationToken);
+    }
+
+    private static IQueryable<LedgerDepreciationReview> CurrentReview(InventoryDbContext db, int companyId,
+        int scopeId, int lineId)
+    {
+        var history = db.LedgerDepreciationReviews.AsNoTracking().Where(review =>
+            review.CompanyId == companyId && review.LedgerCashScopeId == scopeId && review.JournalLineId == lineId);
+        return history.Where(review => !history.Any(next => next.SupersedesReviewId == review.Id));
+    }
+
     private Task<T> ReadWithApprovalAsync<T>(ClaimsPrincipal principal, int companyId,
         Func<BankingFeedService, Task<T>> read, CancellationToken cancellationToken) =>
         ReadDatabaseWithApprovalAsync(principal, companyId,
@@ -150,9 +187,7 @@ internal sealed class DepreciationReviewService(
             if (evidence is null || evidence.JournalEntryId != expectedJournalId)
                 throw new InvalidOperationException("Depreciation evidence is missing or no longer eligible.");
 
-            var history = db.LedgerDepreciationReviews.AsNoTracking().Where(review =>
-                review.CompanyId == companyId && review.LedgerCashScopeId == scopeId && review.JournalLineId == lineId);
-            var current = await history.Where(review => !history.Any(next => next.SupersedesReviewId == review.Id))
+            var current = await CurrentReview(db, companyId, scopeId, lineId)
                 .Select(review => (long?)review.Id).SingleOrDefaultAsync(cancellationToken);
             if (current != expectedReviewId)
                 throw new InvalidOperationException("The depreciation review changed. Refresh before retrying.");
@@ -190,3 +225,8 @@ internal sealed class DepreciationReviewService(
             existing.Approved == approved && string.Equals(existing.Reason, reason, StringComparison.Ordinal);
     }
 }
+
+internal sealed record DepreciationReviewContext(int CompanyId, int ScopeId, DepreciationCandidateChoice Evidence,
+    DepreciationLatestReview? Current);
+
+internal sealed record DepreciationLatestReview(long ReviewId, bool Approved, DateTimeOffset RecordedAt);

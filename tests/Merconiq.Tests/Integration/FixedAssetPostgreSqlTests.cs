@@ -374,9 +374,14 @@ public sealed class FixedAssetPostgreSqlTests
         Task<CashDecisionService.CompanyChoicePage> Companies(int after = 0) =>
             writer.ListReviewCompaniesAsync(principal, after, 1, CancellationToken.None);
 
+        Task<DepreciationReviewContext?> Current(int companyId, int? journalId = null) =>
+            writer.GetCurrentReviewAsync(principal, companyId, scope.Id, line.Id, journalId ?? journal,
+                CancellationToken.None);
+
         // An approval grant, a stored cash role and an untrusted depreciation role claim do not suffice.
         Assert.Empty((await Companies()).Items);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => FindScope(setup.CompanyId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Current(setup.CompanyId));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, DateTimeOffset.UtcNow));
@@ -405,6 +410,14 @@ public sealed class FixedAssetPostgreSqlTests
         Assert.Null((await Companies()).NextAfterCompanyId);
         Assert.Equal(setup.CompanyId, Assert.Single((await Companies()).Items).Id);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => FindScope(otherCompany));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Current(otherCompany));
+        Assert.Null(await Current(setup.CompanyId, journal + 1000));
+        var initial = Assert.IsType<DepreciationReviewContext>(await Current(setup.CompanyId));
+        Assert.Equal(setup.CompanyId, initial.CompanyId);
+        Assert.Equal(scope.Id, initial.ScopeId);
+        Assert.Equal(line.Id, initial.Evidence.LineId);
+        Assert.Equal(journal, initial.Evidence.JournalEntryId);
+        Assert.Null(initial.Current);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(otherCompany));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(otherCompany, DateTimeOffset.UtcNow));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(journalId: journal + 1000));
@@ -423,6 +436,9 @@ public sealed class FixedAssetPostgreSqlTests
         Assert.Equal(first[0], first[1]);
         var second = await Submit(Guid.NewGuid(), first[0], approved: false);
         Assert.NotEqual(first[0], second);
+        var current = Assert.IsType<DepreciationLatestReview>((await Current(setup.CompanyId))!.Current);
+        Assert.Equal(second, current.ReviewId);
+        Assert.False(current.Approved);
         Assert.Equal(first[0], await Submit());
         await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(approved: false));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(Guid.NewGuid(), first[0]));
@@ -443,6 +459,7 @@ public sealed class FixedAssetPostgreSqlTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, at));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Current(setup.CompanyId));
 
         async Task AddStoredRoleAsync(string name)
         {

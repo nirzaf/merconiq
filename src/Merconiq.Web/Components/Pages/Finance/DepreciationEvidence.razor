@@ -10,7 +10,7 @@
 
 <PageTitle>Depreciation evidence</PageTitle>
 <h1>Depreciation evidence</h1>
-<p>Preview retained review decisions for posted depreciation. This does not record decisions or change the cash-flow report.</p>
+<p>Preview historical decisions or review one posted depreciation line. Recording a decision does not change the posted journal.</p>
 
 @if (_busy)
 {
@@ -62,7 +62,7 @@
             <div class="cash-flow-table" role="region" aria-label="Depreciation candidates" tabindex="0">
                 <table>
                     <caption>Posted amounts in the company’s base currency</caption>
-                    <thead><tr><th scope="col">Line</th><th scope="col">Posted</th><th scope="col">Asset</th><th scope="col">Period</th><th scope="col">Debit</th></tr></thead>
+                    <thead><tr><th scope="col">Line</th><th scope="col">Posted</th><th scope="col">Asset</th><th scope="col">Period</th><th scope="col">Debit</th><th scope="col">Review</th></tr></thead>
                     <tbody>
                         @foreach (var row in page.Items)
                         {
@@ -75,6 +75,7 @@
                                 </label></th>
                                 <td>@row.PostingDate.ToString("d")</td><td>@row.FixedAssetId</td>
                                 <td>@row.PeriodIndex</td><td>@Amount(row.PostedDebit)</td>
+                                <td><button type="button" aria-label="@($"Review line {row.LineId}")" @onclick="() => LoadReviewAsync(row)">Review line</button></td>
                             </tr>
                         }
                     </tbody>
@@ -94,6 +95,46 @@
         <button type="button" disabled="@(_selected.Count == 0)" @onclick="PreviewAsync">Preview decisions</button>
     </fieldset>
 }
+@if (_review is { } review)
+{
+    <section aria-labelledby="dep-review-heading" class="mt-4">
+        <h2 id="dep-review-heading">Review posted depreciation</h2>
+        <p>Company @review.CompanyId · scope @review.ScopeId · journal @review.Evidence.JournalEntryId · line @review.Evidence.LineId</p>
+        <p>Posted @review.Evidence.PostingDate.ToString("d") · debit @Amount(review.Evidence.PostedDebit).</p>
+        <p>Current decision: @(review.Current is null ? "Not reviewed" : review.Current.Approved ? "Approved" : "Declined")
+            @if (review.Current is { } predecessor)
+            {
+                <span>(review @predecessor.ReviewId)</span>
+            }
+        </p>
+        @if (_pendingDecision is { } confirmation)
+        {
+            <p>Confirm @(confirmation.Approved ? "approval" : "decline") for this exact evidence.</p>
+            <p>Reason: @confirmation.Reason</p>
+            <button type="button" disabled="@(!CanAct)"
+                    @onclick="() => RecordReviewAsync(confirmation)">@(_decisionAttempted ? "Retry same decision" : "Confirm and record")</button>
+            @if (!_decisionAttempted)
+            {
+                <button type="button" disabled="@(!CanAct)" @onclick="CancelConfirmation">Back to edit</button>
+            }
+        }
+        else
+        {
+            <fieldset disabled="@(!CanAct)">
+                <legend>New decision</legend>
+                <label for="dep-review-reason">Reason (required)</label>
+                <textarea id="dep-review-reason" maxlength="500" @bind="_reviewReason" @bind:event="oninput"></textarea>
+                <button type="button" disabled="@(!CanPrepareDecision)" @onclick="() => PrepareDecision(true)">Prepare approval</button>
+                <button type="button" disabled="@(!CanPrepareDecision)" @onclick="() => PrepareDecision(false)">Prepare decline</button>
+            </fieldset>
+        }
+    </section>
+}
+@if (_recordedReviewId is long recordedReviewId)
+{
+    <p role="status">Review @recordedReviewId recorded. Refresh the line to see its current decision.</p>
+}
+
 @if (_preview is { } result)
 {
     <section aria-labelledby="dep-preview-heading" class="mt-4">
@@ -142,7 +183,18 @@
     private string? _message;
     private int _companyId, _afterLine, _generation;
     private bool _disposed, _busy, _interactive;
-    private bool CanBrowse => _interactive && !_disposed && !_busy;
+    private DepreciationReviewContext? _review;
+    private string _reviewReason = "";
+    private ReviewConfirmation? _pendingDecision;
+    private long? _recordedReviewId;
+    private bool _decisionAttempted;
+    private bool CanAct => _interactive && !_disposed && !_busy;
+    private bool CanBrowse => CanAct && _pendingDecision is null;
+    private bool CanPrepareDecision => CanAct && _review is not null && _pendingDecision is null
+        && _reviewReason.Trim().Length is >= 1 and <= 500;
+
+    private sealed record ReviewConfirmation(DepreciationReviewContext Context, Guid RequestId,
+        bool Approved, string Reason);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -216,6 +268,7 @@
             return Task.CompletedTask;
 
         ClearPreview();
+        ClearReview();
         return RunAsync(async (user, token) => await Reader.ListCandidatesAsync(user, basis.CompanyId,
             basis.ScopeId, basis.From, basis.Through, after, PageSize, token)
             ?? throw new ReviewedCashScopeUnavailableException(), page =>
@@ -265,6 +318,92 @@
             _preview = result;
             _previewCutoff = cutoff;
         });
+    }
+
+    private Task LoadReviewAsync(DepreciationCandidateChoice row)
+    {
+        if (!CanBrowse || _basis is not { } basis || _candidates?.Items.Contains(row) != true)
+            return Task.CompletedTask;
+
+        ClearReview();
+        return RunAsync((user, token) => Directory.GetCurrentReviewAsync(user, basis.CompanyId,
+            basis.ScopeId, row.LineId, row.JournalEntryId, token), result =>
+        {
+            if (_basis != basis || _candidates?.Items.Contains(row) != true)
+                return;
+
+            if (result is not null && result.Evidence == row)
+                _review = result;
+            else
+                _message = "That exact evidence is no longer available. Refresh posted evidence.";
+        });
+    }
+
+    private void PrepareDecision(bool approved)
+    {
+        if (!CanPrepareDecision || _review is not { } review)
+            return;
+        _pendingDecision = new ReviewConfirmation(review, Guid.NewGuid(), approved, _reviewReason.Trim());
+        _decisionAttempted = false;
+        _message = null;
+    }
+
+    private void CancelConfirmation()
+    {
+        if (CanAct && !_decisionAttempted)
+            _pendingDecision = null;
+    }
+
+    private async Task RecordReviewAsync(ReviewConfirmation confirmation)
+    {
+        var review = confirmation.Context;
+        if (!CanAct || !ReferenceEquals(confirmation, _pendingDecision) || !ReferenceEquals(review, _review)
+            || _basis is not { } basis || basis.CompanyId != review.CompanyId || basis.ScopeId != review.ScopeId
+            || _candidates?.Items.Contains(review.Evidence) != true)
+            return;
+
+        var generation = _generation;
+        var token = _lifetime.Token;
+        bool Current() => !_disposed && _generation == generation;
+        _busy = true;
+        _message = null;
+        _decisionAttempted = true;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            if (!Current())
+                return;
+
+            var id = await Directory.RecordAsync(user, review.CompanyId, review.ScopeId, review.Evidence.LineId,
+                review.Evidence.JournalEntryId, confirmation.RequestId, review.Current?.ReviewId,
+                confirmation.Approved, confirmation.Reason, token);
+            if (Current())
+            {
+                ClearReview();
+                ClearPreview();
+                _recordedReviewId = id;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException)
+        {
+            if (Current())
+            {
+                ClearCompanies();
+                _message = "You no longer have access to this depreciation evidence. No further retry is available.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Depreciation decision not confirmed: {FailureType}", ex.GetType().Name);
+            if (Current())
+                _message = "The decision could not be confirmed. Retry the same request, or reload and check the current decision before entering another.";
+        }
+        finally
+        {
+            if (Current())
+                _busy = false;
+        }
     }
 
     private async Task RunAsync<T>(Func<System.Security.Claims.ClaimsPrincipal, CancellationToken, Task<T>> read,
@@ -330,6 +469,16 @@
         _candidates = null;
         _afterLine = 0;
         ClearSelection();
+        ClearReview();
+    }
+
+    private void ClearReview()
+    {
+        _review = null;
+        _reviewReason = "";
+        _pendingDecision = null;
+        _decisionAttempted = false;
+        _recordedReviewId = null;
     }
 
     private void ClearSelection()
