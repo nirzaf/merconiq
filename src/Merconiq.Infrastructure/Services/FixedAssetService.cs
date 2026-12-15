@@ -226,11 +226,26 @@ public sealed class FixedAssetService(
                             ]),
                         actor,
                         cancellationToken);
+                    // Source labels are accepted by generic posting, so even an exact replay
+                    // does not independently prove that this workflow created the journal.
+                    if (!result.Replayed)
+                    {
+                        context.Set<FixedAssetDepreciationReceipt>().Add(new FixedAssetDepreciationReceipt
+                        {
+                            JournalEntryId = result.JournalEntryId,
+                            TenantId = asset.TenantId,
+                            CompanyId = companyId,
+                            FixedAssetId = asset.Id,
+                            PeriodIndex = period.Index
+                        });
+                    }
+
                     runPostings.Add(new FixedAssetDepreciationPosting(
                         asset.Id, period.Index, period.PeriodEnd, period.Amount, result.JournalEntryId, result.Replayed));
                 }
             }
 
+            await context.SaveChangesAsync(cancellationToken);
             postings = runPostings;
         }, cancellationToken: cancellationToken);
 

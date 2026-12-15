@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261214204731_BindCashDecisionRequests";
+        public override string LastMigrationId => "20261215114659_RecordFixedAssetDepreciationOrigin";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -2579,6 +2579,38 @@ namespace Merconiq.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Merconiq.Core.Entities.FixedAssetDepreciationReceipt", b =>
+                {
+                    b.Property<int>("JournalEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("FixedAssetId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PeriodIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("JournalEntryId");
+
+                    b.HasIndex("JournalEntryId", "CompanyId", "TenantId");
+
+                    b.HasIndex("FixedAssetId", "CompanyId", "TenantId", "PeriodIndex")
+                        .IsUnique();
+
+                    b.ToTable("FixedAssetDepreciationReceipts", t =>
+                        {
+                            t.HasCheckConstraint("CK_FixedAssetDepreciationReceipt_Period", "\"PeriodIndex\" BETWEEN 1 AND 600");
+                        });
+                });
+
             modelBuilder.Entity("Merconiq.Core.Entities.FxRevaluationRun", b =>
                 {
                     b.Property<int>("Id")
@@ -3375,6 +3407,8 @@ namespace Merconiq.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "CompanyId", "TenantId");
 
                     b.HasIndex("CompanyId", "TenantId");
 
@@ -9621,6 +9655,23 @@ namespace Merconiq.Infrastructure.Migrations
                         .HasForeignKey("DisposalJournalEntryId", "TenantId")
                         .HasPrincipalKey("Id", "TenantId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.FixedAssetDepreciationReceipt", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.FixedAsset", null)
+                        .WithMany()
+                        .HasForeignKey("FixedAssetId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.JournalEntry", null)
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Merconiq.Core.Entities.GoodsReceipt", b =>

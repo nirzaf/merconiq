@@ -1790,6 +1790,26 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<FixedAssetDepreciationReceipt>(entity =>
+        {
+            entity.HasQueryFilter(receipt => receipt.TenantId == CurrentTenantId);
+            entity.HasKey(receipt => receipt.JournalEntryId);
+            entity.Property(receipt => receipt.TenantId).HasMaxLength(64).IsRequired();
+            entity.Property(receipt => receipt.JournalEntryId).ValueGeneratedNever();
+            entity.HasIndex(receipt => new { receipt.FixedAssetId, receipt.CompanyId, receipt.TenantId, receipt.PeriodIndex })
+                .IsUnique();
+            entity.ToTable("FixedAssetDepreciationReceipts", table => table.HasCheckConstraint(
+                "CK_FixedAssetDepreciationReceipt_Period", "\"PeriodIndex\" BETWEEN 1 AND 600"));
+            entity.HasOne<FixedAsset>().WithMany()
+                .HasForeignKey(receipt => new { receipt.FixedAssetId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(asset => new { asset.Id, asset.CompanyId, asset.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(receipt => new { receipt.JournalEntryId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(journal => new { journal.Id, journal.CompanyId, journal.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<FixedAsset>(entity =>
         {
             entity.HasQueryFilter(asset => asset.TenantId == CurrentTenantId);

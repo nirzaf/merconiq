@@ -90,6 +90,17 @@ public sealed class FixedAssetPostgreSqlTests
         rerun.Postings.Should().OnlyContain(posting => posting.Replayed);
         (await CountDepreciationJournalsAsync(tenantId, asset.Id)).Should().Be(3);
 
+        await using (var context = _fixture.CreateContext(tenantId))
+        {
+            var receipts = await context.Set<FixedAssetDepreciationReceipt>()
+                .OrderBy(receipt => receipt.PeriodIndex).ToArrayAsync(CancellationToken.None);
+            receipts.Select(receipt => receipt.JournalEntryId)
+                .Should().Equal(first.Postings.Select(posting => posting.JournalEntryId));
+            receipts.Should().OnlyContain(receipt =>
+                receipt.TenantId == tenantId && receipt.CompanyId == setup.CompanyId && receipt.FixedAssetId == asset.Id);
+        }
+
+
         var position = await WithServiceAsync(tenantId, service => service.GetAsync(setup.CompanyId, asset.Id));
         position!.PostedDepreciationPeriods.Should().Be(3);
         position.AccumulatedDepreciation.Should().Be(300m);
@@ -100,6 +111,86 @@ public sealed class FixedAssetPostgreSqlTests
         yearEnd.Postings.Where(posting => !posting.Replayed).Should().HaveCount(9);
         var closed = await WithServiceAsync(tenantId, service => service.GetAsync(setup.CompanyId, asset.Id));
         closed!.NetBookValue.Should().Be(0m);
+    }
+
+    [PostgreSqlFact]
+    public async Task DepreciationRun_DoesNotGiveAnIdenticalGenericJournalAnOriginReceipt()
+    {
+        var tenantId = $"fa-{Guid.NewGuid():N}";
+        var setup = await CreateCompanyAsync(tenantId, "MAIN", mapAllRoles: true);
+        var asset = await CapitalizedVanAsync(tenantId, setup);
+        var journal = await WithPostingAsync(tenantId, service => service.PostAsync(
+            new JournalPostingRequest(setup.CompanyId, MonthEnd(1), "USD",
+                $"Depreciation {asset.AssetCode} month 1", "FixedAsset",
+                asset.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), "Depreciate", 1,
+                [new JournalLineInput(setup.Accounts["5300"], asset.Name, 100m, 0m),
+                 new JournalLineInput(setup.Accounts["1590"], asset.Name, 0m, 100m)]), Actor));
+
+        var run = await WithServiceAsync(tenantId, service =>
+            service.RunDepreciationAsync(setup.CompanyId, MonthEnd(2), Actor));
+
+        run.Postings[0].JournalEntryId.Should().Be(journal.JournalEntryId);
+        run.Postings[0].Replayed.Should().BeTrue();
+        await using var context = _fixture.CreateContext(tenantId);
+        var receipt = await context.Set<FixedAssetDepreciationReceipt>().SingleAsync(CancellationToken.None);
+        receipt.PeriodIndex.Should().Be(2);
+        receipt.JournalEntryId.Should().Be(run.Postings[1].JournalEntryId);
+    }
+
+    [PostgreSqlFact]
+    public async Task DepreciationOrigin_CannotBeDeletedOrLinkToAnotherCompany()
+    {
+        var tenantId = $"fa-{Guid.NewGuid():N}";
+        var setup = await CreateCompanyAsync(tenantId, "MAIN", mapAllRoles: true);
+        var other = await CreateCompanyAsync(tenantId, "OTHER", mapAllRoles: true);
+        var asset = await CapitalizedVanAsync(tenantId, setup);
+        var otherAsset = await CapitalizedVanAsync(tenantId, other);
+        await WithServiceAsync(tenantId, service => service.RunDepreciationAsync(setup.CompanyId, MonthEnd(1), Actor));
+
+        await using var context = _fixture.CreateContext(tenantId);
+        var receipts = context.Set<FixedAssetDepreciationReceipt>();
+        var remove = async () => await receipts.ExecuteDeleteAsync(CancellationToken.None);
+        (await remove.Should().ThrowAsync<Npgsql.PostgresException>()).Which.SqlState.Should().Be("55000");
+
+        // A different company's valid, unclaimed journal cannot be linked to this asset.
+        receipts.Add(new FixedAssetDepreciationReceipt
+        {
+            JournalEntryId = otherAsset.CapitalizationJournalEntryId!.Value,
+            CompanyId = setup.CompanyId,
+            TenantId = tenantId,
+            FixedAssetId = asset.Id,
+            PeriodIndex = 2
+        });
+        var insert = async () => await context.SaveChangesAsync(CancellationToken.None);
+        (await insert.Should().ThrowAsync<DbUpdateException>()).Which.InnerException
+            .Should().BeOfType<Npgsql.PostgresException>().Which.SqlState.Should().Be("23503");
+
+        await using var otherTenant = _fixture.CreateContext($"fa-{Guid.NewGuid():N}");
+        (await otherTenant.Set<FixedAssetDepreciationReceipt>().AnyAsync(CancellationToken.None)).Should().BeFalse();
+    }
+
+    [PostgreSqlFact]
+    public async Task DepreciationRun_WhenLaterMonthFails_RollsBackNewJournalAndReceipt()
+    {
+        var tenantId = $"fa-{Guid.NewGuid():N}";
+        var setup = await CreateCompanyAsync(tenantId, "MAIN", mapAllRoles: true);
+        await CapitalizedVanAsync(tenantId, setup);
+        await using (var context = _fixture.CreateContext(tenantId))
+        {
+            var day = MonthEnd(2);
+            var period = await context.FiscalPeriods.SingleAsync(row =>
+                row.CompanyId == setup.CompanyId && row.StartDate <= day && row.EndDate >= day, CancellationToken.None);
+            await new FiscalCalendarService(context, new UnitOfWork(context), NullLogger<FiscalCalendarService>.Instance)
+                .ClosePeriodAsync(setup.CompanyId, period.Id, Actor);
+        }
+
+        var run = async () => await WithServiceAsync(tenantId, service =>
+            service.RunDepreciationAsync(setup.CompanyId, MonthEnd(2), Actor));
+        await run.Should().ThrowAsync<FinancePostingValidationException>();
+
+        (await CountAllDepreciationJournalsAsync(tenantId)).Should().Be(0);
+        await using var read = _fixture.CreateContext(tenantId);
+        (await read.Set<FixedAssetDepreciationReceipt>().AnyAsync(CancellationToken.None)).Should().BeFalse();
     }
 
     [PostgreSqlFact]

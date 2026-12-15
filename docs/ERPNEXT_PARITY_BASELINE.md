@@ -59,6 +59,8 @@ The indirect bridge evidence reader may load up to 100 exact, distinct posted in
 
 The read-only bridge preview applies only exact, unchanged, explicitly selected evidence, reversing each selected line's signed profit contribution. It shows the remaining difference to classified operating cash and the two gross unclassified sides separately. A zero difference is not evidence of approval or completeness. No approved-adjustment writer, historical classification, working-capital calculation or published indirect statement is delivered by this preview.
 
+New fixed-asset depreciation postings record a durable, company- and tenant-bound journal origin receipt in the posting transaction. Existing journals, including an identical generic journal returned by replay, do not acquire receipts. This is origin evidence only; it does not approve or apply any indirect cash-flow adjustment.
+
 ### Effective cash scope persistence
 
 The ledger cash scope schema stores dated company-scoped revisions and explicit
