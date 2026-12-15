@@ -339,6 +339,21 @@ public sealed class BankingFeedService(
         return result;
     }
 
+    /// <summary>Checks exact depreciation evidence under the caller's write transaction.
+    /// Eligibility is checked again by the database when recording the decision.</summary>
+    public async Task<DepreciationCandidateChoice?> RecheckDepreciationCandidateForWriteAsync(
+        int companyId, int scopeRevisionId, int lineId, CancellationToken cancellationToken = default)
+    {
+        if (companyId <= 0 || scopeRevisionId <= 0 || lineId <= 0)
+            throw new ArgumentException("Supply a company, published scope, and exact positive line ID.");
+        if (!context.Database.IsNpgsql() || context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Evidence recheck requires an active PostgreSQL transaction.");
+
+        var scope = await FindPublishedCashScopeAsync(companyId, scopeRevisionId, cancellationToken);
+        return scope is null ? null : await DepreciationCandidatesInScope(
+            scope, scope.EffectiveFrom, scope.EffectiveThrough, 0, lineId).SingleOrDefaultAsync(cancellationToken);
+    }
+
     private IQueryable<DepreciationCandidateChoice> DepreciationCandidatesInScope(
         LedgerCashScope scope, DateOnly fromDate, DateOnly toDate, int afterLineId, int? exactLineId)
     {

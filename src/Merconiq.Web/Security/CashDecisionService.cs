@@ -168,7 +168,7 @@ internal sealed class CashDecisionService(
         var db = ResolveDatabase(scope.ServiceProvider, tenant);
         // Fetch only companies with a current explicit approval grant; no tenant-wide fallback.
         var rows = await ReadCurrentGrantsAsync(db, tenant, actor, securityStamp,
-            0, afterCompanyId, pageSize + 1, cancellationToken);
+            0, afterCompanyId, pageSize + 1, ClassifierRole, cancellationToken);
         if (rows.Select(row => row.Id).Distinct().Count() != rows.Count)
             throw new UnauthorizedAccessException("Ambiguous company approval grants.");
         return rows.Count <= pageSize
@@ -202,24 +202,28 @@ internal sealed class CashDecisionService(
             : new ScopeChoicePage(rows[..pageSize], rows[pageSize - 1].Id);
     }
 
-    private (string Tenant, string Actor, string SecurityStamp) RequireBoundIdentity(ClaimsPrincipal principal)
+    private (string Tenant, string Actor, string SecurityStamp) RequireBoundIdentity(ClaimsPrincipal principal) =>
+        RequireBoundIdentity(principal, requestTenant, identityOptions.Value, "cash classifier");
+
+    internal static (string Tenant, string Actor, string SecurityStamp) RequireBoundIdentity(
+        ClaimsPrincipal principal, ITenantContext requestTenant, IdentityOptions identityOptions, string reviewer)
     {
         var identities = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
         if (identities.Length != 1 || !requestTenant.IsResolved)
-            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
+            throw new UnauthorizedAccessException($"An authenticated, tenant-bound {reviewer} is required.");
         var identity = identities[0];
         string tenant = requestTenant.TenantId;
-        var claims = identityOptions.Value.ClaimsIdentity;
+        var claims = identityOptions.ClaimsIdentity;
         string? actor = GetSingleValue(identity, claims.UserIdClaimType);
         string? securityStamp = GetSingleValue(identity, claims.SecurityStampClaimType);
         if (string.IsNullOrEmpty(actor) || string.IsNullOrEmpty(securityStamp) ||
             !string.Equals(GetSingleValue(identity, "tenant_id"), tenant, StringComparison.Ordinal))
-            throw new UnauthorizedAccessException("An authenticated, tenant-bound cash classifier is required.");
+            throw new UnauthorizedAccessException($"An authenticated, tenant-bound {reviewer} is required.");
 
         return (tenant, actor, securityStamp);
     }
 
-    private static InventoryDbContext ResolveDatabase(IServiceProvider services, string tenant)
+    internal static InventoryDbContext ResolveDatabase(IServiceProvider services, string tenant, string operation = "Cash classification")
     {
         var scopedTenant = services.GetRequiredService<ITenantContext>();
         if (!scopedTenant.IsResolved)
@@ -229,7 +233,7 @@ internal sealed class CashDecisionService(
 
         var db = services.GetRequiredService<InventoryDbContext>();
         if (!db.Database.IsNpgsql())
-            throw new InvalidOperationException("Cash classification requires PostgreSQL.");
+            throw new InvalidOperationException($"{operation} requires PostgreSQL.");
         return db;
     }
 
@@ -239,15 +243,15 @@ internal sealed class CashDecisionService(
     {
         // Keep row locks until the encompassing write transaction commits.
         var verified = await ReadCurrentGrantsAsync(db, tenant, actor, securityStamp,
-            companyId, 0, 2, cancellationToken);
+            companyId, 0, 2, ClassifierRole, cancellationToken);
         if (verified.Count != 1)
             throw new UnauthorizedAccessException("A dedicated classifier role and active company approval grant are required.");
         return actor;
     }
 
-    private static Task<List<CompanyChoice>> ReadCurrentGrantsAsync(
+    internal static Task<List<CompanyChoice>> ReadCurrentGrantsAsync(
         InventoryDbContext db, string tenant, string actor, string securityStamp, int companyId,
-        int afterCompanyId, int limit, CancellationToken cancellationToken) =>
+        int afterCompanyId, int limit, string role, CancellationToken cancellationToken) =>
         db.Database.SqlQuery<CompanyChoice>($"""
             SELECT c."Id", c."Code", c."LegalName"
             FROM "AspNetUsers" u
@@ -260,7 +264,7 @@ internal sealed class CashDecisionService(
               AND ({companyId} = 0 OR c."Id" = {companyId}) AND c."Id" > {afterCompanyId}
               AND c."IsActive" AND gm."IsActive"
               AND (gm."Capabilities" & {(int)CompanyCapability.Approve}) = {(int)CompanyCapability.Approve}
-              AND r."Name" = {ClassifierRole}
+              AND r."Name" = {role}
             ORDER BY c."Id"
             LIMIT {limit}
             FOR SHARE OF u, gm, c, ur, r

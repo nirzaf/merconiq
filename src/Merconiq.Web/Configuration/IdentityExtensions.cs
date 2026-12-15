@@ -32,6 +32,7 @@ public static class IdentityExtensions
         services.AddScoped<CurrentUserAuthorization>();
         services.AddScoped<CashScopePublicationService>();
         services.AddScoped<CashDecisionService>();
+        services.AddScoped<DepreciationReviewService>();
         services.AddScoped<ICurrentUserAuthorization>(serviceProvider =>
             serviceProvider.GetRequiredService<CurrentUserAuthorization>());
         services.AddScoped<Microsoft.AspNetCore.Authorization.IAuthorizationHandler,

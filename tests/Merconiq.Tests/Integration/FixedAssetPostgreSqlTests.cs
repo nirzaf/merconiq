@@ -1,3 +1,10 @@
+using System.Security.Claims;
+using Merconiq.Web.Security;
+using Merconiq.Web.Tenancy;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using FluentAssertions;
 using Merconiq.Core.Entities;
 using Merconiq.Core.Exceptions;
@@ -258,6 +265,126 @@ public sealed class FixedAssetPostgreSqlTests
         var otherLegResult = await reader.ReadReviewedCashBridgeEvidenceAsync(setup.CompanyId, from, through, cutoff,
             [counterLeg.Id], CancellationToken.None);
         otherLegResult.CandidateLines.Single().DepreciationOrigin.Should().BeNull();
+    }
+
+    [PostgreSqlFact]
+    public async Task DepreciationReviewWriterRequiresSeparateAuthorityRechecksEvidenceAndAuditsExactlyOnce()
+    {
+        var tenant = $"fa-{Guid.NewGuid():N}";
+        var setup = await CreateCompanyAsync(tenant, "MAIN", mapAllRoles: true);
+        await CapitalizedVanAsync(tenant, setup);
+        var run = await WithServiceAsync(tenant, service => service.RunDepreciationAsync(setup.CompanyId, MonthEnd(1), Actor));
+        var journal = run.Postings.Single().JournalEntryId;
+        var line = (await JournalLinesAsync(tenant, journal)).Single(item => item.LineNumber == 1);
+        var options = Options.Create(new IdentityOptions());
+        var claims = options.Value.ClaimsIdentity;
+        var id = Guid.NewGuid().ToString("N");
+        var stamp = Guid.NewGuid().ToString("N");
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(claims.UserIdClaimType, id), new Claim(claims.SecurityStampClaimType, stamp),
+            new Claim(claims.RoleClaimType, DepreciationReviewService.ReviewerRole), new Claim("tenant_id", tenant)
+        ], IdentityConstants.ApplicationScheme));
+
+        await using var db = _fixture.CreateContext(tenant);
+        var scope = new LedgerCashScope
+        {
+            TenantId = tenant, CompanyId = setup.CompanyId,
+            EffectiveFrom = new DateOnly(Year(), 1, 1), EffectiveThrough = MonthEnd(1)
+        };
+        await using (var tx = await db.Database.BeginTransactionAsync(CancellationToken.None))
+        {
+            db.LedgerCashScopes.Add(scope);
+            await db.SaveChangesAsync(CancellationToken.None);
+            db.Add(new LedgerCashScopeAccount
+            {
+                LedgerCashScopeId = scope.Id, TenantId = tenant, CompanyId = setup.CompanyId,
+                ChartOfAccountId = setup.Accounts["1000"]
+            });
+            await db.SaveChangesAsync(CancellationToken.None);
+            scope.IsPublished = true;
+            await db.SaveChangesAsync(CancellationToken.None);
+            await tx.CommitAsync(CancellationToken.None);
+        }
+
+        db.Users.Add(new ApplicationUser { TenantId = tenant, Id = id, UserName = id, SecurityStamp = stamp });
+        await db.SaveChangesAsAsync(Actor, CancellationToken.None);
+        var membership = new CompanyMembership
+        {
+            CompanyId = setup.CompanyId, UserId = id, Capabilities = CompanyCapability.Approve, IsActive = true
+        };
+        db.CompanyMemberships.Add(membership);
+        await AddStoredRoleAsync(CashDecisionService.ClassifierRole);
+        var tenantContext = new TenantContext();
+        tenantContext.SetTenant(tenant);
+        await using var provider = Provider();
+        var writer = new DepreciationReviewService(provider.GetRequiredService<IServiceScopeFactory>(), tenantContext, options);
+        var key = Guid.NewGuid();
+        Task<long> Submit(Guid? request = null, long? previous = null, bool approved = true,
+            int? journalId = null, string reason = "Matched posted evidence") =>
+            writer.RecordAsync(principal, setup.CompanyId, scope.Id, line.Id, journalId ?? journal,
+                request ?? key, previous, approved, reason, CancellationToken.None);
+
+        // An approval grant, a stored cash role and an untrusted depreciation role claim do not suffice.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
+        await AddStoredRoleAsync(DepreciationReviewService.ReviewerRole);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(journalId: journal + 1000));
+
+        await using (var failing = Provider(new FailDepreciationReviewAudit()))
+        {
+            var failedWriter = new DepreciationReviewService(
+                failing.GetRequiredService<IServiceScopeFactory>(), tenantContext, options);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => failedWriter.RecordAsync(
+                principal, setup.CompanyId, scope.Id, line.Id, journal, key, null, true, "Matched posted evidence",
+                CancellationToken.None));
+            Assert.False(await db.LedgerDepreciationReviews.AnyAsync(CancellationToken.None));
+        }
+
+        var first = await Task.WhenAll(Submit(), Submit(reason: " Matched posted evidence "));
+        Assert.Equal(first[0], first[1]);
+        var second = await Submit(Guid.NewGuid(), first[0], approved: false);
+        Assert.NotEqual(first[0], second);
+        Assert.Equal(first[0], await Submit());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(approved: false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(Guid.NewGuid(), first[0]));
+        Assert.Equal(2, await db.LedgerDepreciationReviews.CountAsync(CancellationToken.None));
+        var audit = await db.AuditLogs.Where(row => row.Action == DepreciationReviewService.AuditAction)
+            .ToArrayAsync(CancellationToken.None);
+        Assert.Equal(2, audit.Length);
+        Assert.All(audit, row => Assert.Equal(id, row.Username));
+
+        membership.Capabilities = CompanyCapability.View;
+        await db.SaveChangesAsAsync(Actor, CancellationToken.None);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
+
+        async Task AddStoredRoleAsync(string name)
+        {
+            var role = await db.Roles.SingleOrDefaultAsync(row => row.Name == name, CancellationToken.None);
+            if (role is null)
+            {
+                role = new IdentityRole(name);
+                db.Roles.Add(role);
+            }
+            db.UserRoles.Add(new IdentityUserRole<string> { UserId = id, RoleId = role.Id });
+            await db.SaveChangesAsAsync(Actor, CancellationToken.None);
+        }
+
+        ServiceProvider Provider(params IInterceptor[] interceptors) => new ServiceCollection()
+            .AddLogging().AddScoped<ITenantContext, TenantContext>()
+            .AddScoped(services => _fixture.CreateContext(
+                services.GetRequiredService<ITenantContext>().TenantId, null, interceptors))
+            .BuildServiceProvider();
+    }
+
+    private sealed class FailDepreciationReviewAudit : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<AuditLog>().Any(entry =>
+                entry.State == EntityState.Added && entry.Entity.Action == DepreciationReviewService.AuditAction))
+                throw new InvalidOperationException("Synthetic depreciation receipt failure.");
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
     }
 
     [PostgreSqlFact]
