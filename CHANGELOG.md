@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Depreciation reviews require a separate, explicit company review permission in addition to the dedicated stored role and ordinary company approval. No permission is granted automatically.
+
 - Internal depreciation review discovery and preview check the dedicated stored role and current company approval before reading and again before returning data. No new route or role provisioning.
 
 - Internal partial cash-flow preview applies only selected, eligible depreciation evidence with a recorded approval at the requested cutoff. A later rejection changes future previews without rewriting history. No report or API change.

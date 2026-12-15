@@ -251,7 +251,8 @@ internal sealed class CashDecisionService(
 
     internal static Task<List<CompanyChoice>> ReadCurrentGrantsAsync(
         InventoryDbContext db, string tenant, string actor, string securityStamp, int companyId,
-        int afterCompanyId, int limit, string role, CancellationToken cancellationToken) =>
+        int afterCompanyId, int limit, string role, CancellationToken cancellationToken,
+        CompanyCapability requiredCapabilities = CompanyCapability.Approve) =>
         db.Database.SqlQuery<CompanyChoice>($"""
             SELECT c."Id", c."Code", c."LegalName"
             FROM "AspNetUsers" u
@@ -263,7 +264,7 @@ internal sealed class CashDecisionService(
               AND (NOT u."LockoutEnabled" OR u."LockoutEnd" IS NULL OR u."LockoutEnd" <= CURRENT_TIMESTAMP)
               AND ({companyId} = 0 OR c."Id" = {companyId}) AND c."Id" > {afterCompanyId}
               AND c."IsActive" AND gm."IsActive"
-              AND (gm."Capabilities" & {(int)CompanyCapability.Approve}) = {(int)CompanyCapability.Approve}
+              AND (gm."Capabilities" & {(int)requiredCapabilities}) = {(int)requiredCapabilities}
               AND r."Name" = {role}
             ORDER BY c."Id"
             LIMIT {limit}

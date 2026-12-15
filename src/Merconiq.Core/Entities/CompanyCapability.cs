@@ -12,5 +12,6 @@ public enum CompanyCapability
     Reverse = 1 << 4,
     Administer = 1 << 5,
     OverrideExpiredStock = 1 << 6,
-    OverrideQuarantinedStock = 1 << 7
+    OverrideQuarantinedStock = 1 << 7,
+    ReviewDepreciation = 1 << 8
 }

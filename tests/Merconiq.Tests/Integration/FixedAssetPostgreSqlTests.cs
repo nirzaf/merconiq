@@ -369,9 +369,23 @@ public sealed class FixedAssetPostgreSqlTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, DateTimeOffset.UtcNow));
         await AddStoredRoleAsync(DepreciationReviewService.ReviewerRole);
+        // The stored role and ordinary approval alone cannot authorize depreciation review.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, DateTimeOffset.UtcNow));
+        membership.Capabilities = CompanyCapability.ReviewDepreciation;
+        await db.SaveChangesAsAsync(Actor, CancellationToken.None);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
+        membership.Capabilities = CompanyCapability.Approve | CompanyCapability.ReviewDepreciation;
+        await db.SaveChangesAsAsync(Actor, CancellationToken.None);
         Assert.Equal(line.Id, Assert.Single((await List(setup.CompanyId))!.Items).LineId);
         await Assert.ThrowsAsync<ArgumentException>(() => List(setup.CompanyId, 51));
         var otherCompany = await CreateBareCompanyAsync(tenant, "REVIEW-OTHER");
+        db.CompanyMemberships.Add(new CompanyMembership
+        {
+            CompanyId = otherCompany, UserId = id, Capabilities = CompanyCapability.Approve, IsActive = true
+        });
+        await db.SaveChangesAsAsync(Actor, CancellationToken.None);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(otherCompany));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(otherCompany, DateTimeOffset.UtcNow));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(journalId: journal + 1000));
@@ -405,7 +419,7 @@ public sealed class FixedAssetPostgreSqlTests
         Assert.Equal(first[0], Assert.Single(historicalPreview.Reviews).ReviewId);
         Assert.Single(historicalPreview.Preview.Adjustments);
 
-        membership.Capabilities = CompanyCapability.View;
+        membership.Capabilities = CompanyCapability.Approve;
         await db.SaveChangesAsAsync(Actor, CancellationToken.None);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));

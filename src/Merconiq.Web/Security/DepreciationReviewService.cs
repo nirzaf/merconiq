@@ -54,9 +54,10 @@ internal sealed class DepreciationReviewService(
         string stamp, int companyId, CancellationToken cancellationToken)
     {
         var grants = await CashDecisionService.ReadCurrentGrantsAsync(
-            db, tenant, actor, stamp, companyId, 0, 2, ReviewerRole, cancellationToken);
+            db, tenant, actor, stamp, companyId, 0, 2, ReviewerRole, cancellationToken,
+            CompanyCapability.Approve | CompanyCapability.ReviewDepreciation);
         if (grants.Count != 1)
-            throw new UnauthorizedAccessException("A dedicated depreciation reviewer role and active company approval grant are required.");
+            throw new UnauthorizedAccessException("A dedicated reviewer role and explicit company approval and depreciation review grants are required.");
     }
 
     public async Task<long> RecordAsync(ClaimsPrincipal principal, int companyId, int scopeId, int lineId,
