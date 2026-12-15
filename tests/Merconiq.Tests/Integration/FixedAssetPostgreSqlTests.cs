@@ -367,7 +367,16 @@ public sealed class FixedAssetPostgreSqlTests
             writer.PreviewAsync(principal, companyId, scope.EffectiveFrom, scope.EffectiveThrough,
                 cutoff, [line.Id], CancellationToken.None);
 
+        Task<int?> FindScope(int companyId, DateOnly? through = null) =>
+            writer.FindPublishedScopeAsync(principal, companyId, scope.EffectiveFrom,
+                through ?? scope.EffectiveThrough, CancellationToken.None);
+
+        Task<CashDecisionService.CompanyChoicePage> Companies(int after = 0) =>
+            writer.ListReviewCompaniesAsync(principal, after, 1, CancellationToken.None);
+
         // An approval grant, a stored cash role and an untrusted depreciation role claim do not suffice.
+        Assert.Empty((await Companies()).Items);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => FindScope(setup.CompanyId));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, DateTimeOffset.UtcNow));
@@ -381,6 +390,10 @@ public sealed class FixedAssetPostgreSqlTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
         membership.Capabilities = CompanyCapability.Approve | CompanyCapability.ReviewDepreciation;
         await db.SaveChangesAsAsync(Actor, CancellationToken.None);
+        Assert.Equal(setup.CompanyId, Assert.Single((await Companies()).Items).Id);
+        Assert.Empty((await Companies(setup.CompanyId)).Items);
+        Assert.Equal(scope.Id, await FindScope(setup.CompanyId));
+        Assert.Null(await FindScope(setup.CompanyId, scope.EffectiveThrough.AddDays(1)));
         Assert.Equal(line.Id, Assert.Single((await List(setup.CompanyId))!.Items).LineId);
         await Assert.ThrowsAsync<ArgumentException>(() => List(setup.CompanyId, 51));
         var otherCompany = await CreateBareCompanyAsync(tenant, "REVIEW-OTHER");
@@ -389,6 +402,9 @@ public sealed class FixedAssetPostgreSqlTests
             CompanyId = otherCompany, UserId = id, Capabilities = CompanyCapability.Approve, IsActive = true
         });
         await db.SaveChangesAsAsync(Actor, CancellationToken.None);
+        Assert.Null((await Companies()).NextAfterCompanyId);
+        Assert.Equal(setup.CompanyId, Assert.Single((await Companies()).Items).Id);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => FindScope(otherCompany));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(otherCompany));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(otherCompany, DateTimeOffset.UtcNow));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(journalId: journal + 1000));

@@ -10,12 +10,50 @@ using Microsoft.Extensions.Options;
 
 namespace Merconiq.Web.Security;
 
-/// <summary>Internal review boundary; does not provision approvers or expose a route.</summary>
+/// <summary>Checks live authority before reading evidence or recording an internal review decision.</summary>
 internal sealed class DepreciationReviewService(
     IServiceScopeFactory scopeFactory, ITenantContext requestTenant, IOptions<IdentityOptions> identityOptions) : IDepreciationReviewReader
 {
     internal const string ReviewerRole = "DepreciationReviewApprover";
     internal const string AuditAction = "RecordedDepreciationReview";
+
+    private const CompanyCapability ReviewCapabilities = CompanyCapability.Approve | CompanyCapability.ReviewDepreciation;
+
+    public async Task<CashDecisionService.CompanyChoicePage> ListReviewCompaniesAsync(ClaimsPrincipal principal,
+        int afterCompanyId, int pageSize, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (afterCompanyId < 0 || pageSize is < 1 or > 50)
+            throw new ArgumentException("Supply a nonnegative cursor and a page size from 1 to 50.");
+
+        var (tenant, actor, stamp) = CashDecisionService.RequireBoundIdentity(
+            principal, requestTenant, identityOptions.Value, "depreciation reviewer");
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = CashDecisionService.ResolveDatabase(scope.ServiceProvider, tenant, "Depreciation review");
+        var companies = await CashDecisionService.ReadCurrentGrantsAsync(db, tenant, actor, stamp, 0,
+            afterCompanyId, pageSize + 1, ReviewerRole, cancellationToken, ReviewCapabilities);
+        if (companies.Select(item => item.Id).Distinct().Count() != companies.Count)
+            throw new UnauthorizedAccessException("Ambiguous company approval grants.");
+        return companies.Count <= pageSize
+            ? new CashDecisionService.CompanyChoicePage(companies, null)
+            : new CashDecisionService.CompanyChoicePage(companies.GetRange(0, pageSize), companies[pageSize - 1].Id);
+    }
+
+    public Task<int?> FindPublishedScopeAsync(ClaimsPrincipal principal, int companyId,
+        DateOnly fromDate, DateOnly throughDate, CancellationToken cancellationToken = default)
+    {
+        if (fromDate == default || fromDate > throughDate)
+            throw new ArgumentException("Supply valid, ordered reporting dates.");
+
+        return ReadDatabaseWithApprovalAsync(principal, companyId, async (db, _) =>
+        {
+            var scopes = await db.LedgerCashScopes.AsNoTracking()
+                .Where(record => record.CompanyId == companyId && record.IsPublished &&
+                    record.EffectiveFrom <= fromDate && record.EffectiveThrough >= throughDate)
+                .Select(record => record.Id).Take(2).ToArrayAsync(cancellationToken);
+            return scopes.Length == 1 ? (int?)scopes[0] : null;
+        }, cancellationToken);
+    }
 
     public Task<DepreciationCandidatePage?> ListCandidatesAsync(ClaimsPrincipal principal,
         int companyId, int scopeId, DateOnly fromDate, DateOnly throughDate, int afterLineId = 0,
@@ -38,8 +76,14 @@ internal sealed class DepreciationReviewService(
             banking => banking.ReadScopedDepreciationBridgePreviewAsync(companyId, scopeId, fromDate,
                 throughDate, cutoff, selectedLineIds, cancellationToken), cancellationToken);
 
-    private async Task<T> ReadWithApprovalAsync<T>(ClaimsPrincipal principal, int companyId,
-        Func<BankingFeedService, Task<T>> read, CancellationToken cancellationToken)
+    private Task<T> ReadWithApprovalAsync<T>(ClaimsPrincipal principal, int companyId,
+        Func<BankingFeedService, Task<T>> read, CancellationToken cancellationToken) =>
+        ReadDatabaseWithApprovalAsync(principal, companyId,
+            (db, services) => read(new BankingFeedService(db,
+                services.GetRequiredService<ILogger<BankingFeedService>>())), cancellationToken);
+
+    private async Task<T> ReadDatabaseWithApprovalAsync<T>(ClaimsPrincipal principal, int companyId,
+        Func<InventoryDbContext, IServiceProvider, Task<T>> read, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (companyId <= 0)
@@ -50,8 +94,7 @@ internal sealed class DepreciationReviewService(
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = CashDecisionService.ResolveDatabase(scope.ServiceProvider, tenant, "Depreciation review");
         await RequireApprovalAsync(db, tenant, actor, stamp, companyId, cancellationToken);
-        var result = await read(new BankingFeedService(db,
-            scope.ServiceProvider.GetRequiredService<ILogger<BankingFeedService>>()));
+        var result = await read(db, scope.ServiceProvider);
         // The evidence read uses a separate snapshot; check the live grant again before disclosure.
         await RequireApprovalAsync(db, tenant, actor, stamp, companyId, cancellationToken);
         return result;
@@ -62,7 +105,7 @@ internal sealed class DepreciationReviewService(
     {
         var grants = await CashDecisionService.ReadCurrentGrantsAsync(
             db, tenant, actor, stamp, companyId, 0, 2, ReviewerRole, cancellationToken,
-            CompanyCapability.Approve | CompanyCapability.ReviewDepreciation);
+            ReviewCapabilities);
         if (grants.Count != 1)
             throw new UnauthorizedAccessException("A dedicated reviewer role and explicit company approval and depreciation review grants are required.");
     }

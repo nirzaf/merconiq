@@ -1,0 +1,355 @@
+@page "/Finance/DepreciationEvidence"
+@using Merconiq.Infrastructure.Services
+@using Merconiq.Web.Security
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Roles = DepreciationReviewService.ReviewerRole)]
+@implements IDisposable
+@inject DepreciationReviewService Directory
+@inject IDepreciationReviewReader Reader
+@inject ILogger<DepreciationEvidence> Logger
+
+<PageTitle>Depreciation evidence</PageTitle>
+<h1>Depreciation evidence</h1>
+<p>Preview retained review decisions for posted depreciation. This does not record decisions or change the cash-flow report.</p>
+
+@if (_busy)
+{
+    <p role="status">Loading depreciation evidence…</p>
+}
+@if (_message is not null)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-4">@_message</MudAlert>
+}
+<fieldset disabled="@(!CanBrowse)">
+    <legend>Company and period</legend>
+    <button type="button" @onclick="() => LoadCompaniesAsync(0)">Refresh companies</button>
+    @if (_companies is { } companies)
+    {
+        <label for="dep-company">Company</label>
+        <select id="dep-company" @bind="_companyId" @bind:after="ResetEvidence">
+            <option value="0">Choose a company</option>
+            @foreach (var company in companies.Items)
+            {
+                <option value="@company.Id">@company.Code · @company.LegalName</option>
+            }
+        </select>
+        @if (companies.Items.Count == 0)
+        {
+            <p>No companies with depreciation review access are available on this page.</p>
+        }
+        @if (companies.NextAfterCompanyId is int next)
+        {
+            <button type="button" @onclick="() => LoadCompaniesAsync(next)">Next companies</button>
+        }
+    }
+    <label for="dep-from">From date</label>
+    <input id="dep-from" type="date" @bind="_from" @bind:after="ResetEvidence" />
+    <label for="dep-through">Through date</label>
+    <input id="dep-through" type="date" @bind="_through" @bind:after="ResetEvidence" />
+    <button type="button" disabled="@(_companyId == 0)" @onclick="FindEvidenceAsync">Find posted evidence</button>
+</fieldset>
+
+@if (_candidates is { } page && _basis is { } basis)
+{
+    <fieldset disabled="@(!CanBrowse)" class="mt-4">
+        <legend>Posted depreciation, published scope @basis.ScopeId</legend>
+        @if (page.Items.Count == 0)
+        {
+            <p>No eligible posted lines on this page.</p>
+        }
+        else
+        {
+            <div class="cash-flow-table" role="region" aria-label="Depreciation candidates" tabindex="0">
+                <table>
+                    <caption>Posted amounts in the company’s base currency</caption>
+                    <thead><tr><th scope="col">Line</th><th scope="col">Posted</th><th scope="col">Asset</th><th scope="col">Period</th><th scope="col">Debit</th></tr></thead>
+                    <tbody>
+                        @foreach (var row in page.Items)
+                        {
+                            <tr @key="row.LineId">
+                                <th scope="row"><label>
+                                    <input type="checkbox" checked="@_selected.Contains(row.LineId)"
+                                           disabled="@(_selected.Count >= MaxSelected && !_selected.Contains(row.LineId))"
+                                           @onchange="e => SelectLine(row.LineId, e.Value is true)" />
+                                    Line @row.LineId
+                                </label></th>
+                                <td>@row.PostingDate.ToString("d")</td><td>@row.FixedAssetId</td>
+                                <td>@row.PeriodIndex</td><td>@Amount(row.PostedDebit)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <button type="button" disabled="@(_afterLine == 0)" @onclick="() => LoadPageAsync(0)">First lines</button>
+        @if (page.NextAfterLineId is int nextLine)
+        {
+            <button type="button" @onclick="() => LoadPageAsync(nextLine)">Next lines</button>
+        }
+        <p role="status">@_selected.Count of @MaxSelected lines selected.</p>
+        <button type="button" disabled="@(_selected.Count == 0)" @onclick="ClearSelection">Clear selection</button>
+        <label for="dep-cutoff">Review cutoff (UTC)</label>
+        <input id="dep-cutoff" type="text" maxlength="19" placeholder="YYYY-MM-DD HH:MM:SS"
+               @bind="_cutoff" @bind:event="oninput" @bind:after="ClearPreview" />
+        <button type="button" disabled="@(_selected.Count == 0)" @onclick="PreviewAsync">Preview decisions</button>
+    </fieldset>
+}
+@if (_preview is { } result)
+{
+    <section aria-labelledby="dep-preview-heading" class="mt-4">
+        <h2 id="dep-preview-heading">Partial cash-flow preview</h2>
+        <p>Retained decisions through @_previewCutoff.UtcDateTime.ToString("u", CultureInfo.InvariantCulture).
+            This is not an approval or a complete reconciliation.</p>
+        <dl class="cash-flow-balances">
+            <div><dt>Net profit</dt><dd>@Amount(result.Preview.NetProfit)</dd></div>
+            <div><dt>Adjusted accrual subtotal</dt><dd>@Amount(result.Preview.AdjustedAccrualSubtotal)</dd></div>
+            <div><dt>Classified operating cash</dt><dd>@Amount(result.Preview.ClassifiedOperatingCash)</dd></div>
+            <div><dt>Difference</dt><dd>@Amount(result.Preview.DifferenceToClassifiedOperatingCash)</dd></div>
+        </dl>
+        <p>Unclassified cash: @Amount(result.Preview.UnclassifiedCashReceipts) received,
+            @Amount(result.Preview.UnclassifiedCashPayments) paid.</p>
+        <ul>
+            @foreach (var line in _selected.Order())
+            {
+                var decision = result.Reviews.SingleOrDefault(x => x.JournalLineId == line);
+                var adjustment = result.Preview.Adjustments.SingleOrDefault(x => x.JournalLineId == line);
+                <li>Line @line: @(decision is null ? "Not reviewed at cutoff" : decision.Approved ? "Applied in preview" : "Declined")
+                    @if (adjustment is not null)
+                    {
+                        <span> · @Amount(adjustment.Amount)</span>
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+    private const int PageSize = 15;
+    private const int MaxSelected = 50;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly HashSet<int> _selected = [];
+    private Task<AuthenticationState>? _previousAuthenticationState;
+    private CashDecisionService.CompanyChoicePage? _companies;
+    private DepreciationCandidatePage? _candidates;
+    private (int CompanyId, int ScopeId, DateOnly From, DateOnly Through)? _basis;
+    private RecordedDepreciationBridgePreview? _preview;
+    private DateTimeOffset _previewCutoff;
+    private DateOnly? _from;
+    private DateOnly? _through;
+    private string _cutoff = "";
+    private string? _message;
+    private int _companyId, _afterLine, _generation;
+    private bool _disposed, _busy, _interactive;
+    private bool CanBrowse => _interactive && !_disposed && !_busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _interactive = true;
+        await LoadCompaniesAsync(0);
+        if (!_disposed)
+            StateHasChanged();
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_previousAuthenticationState, AuthenticationState))
+            return Task.CompletedTask;
+
+        _previousAuthenticationState = AuthenticationState;
+        _generation++;
+        _busy = false;
+        ClearCompanies();
+        return _interactive ? LoadCompaniesAsync(0) : Task.CompletedTask;
+    }
+
+    private Task LoadCompaniesAsync(int after)
+    {
+        if (!CanBrowse)
+            return Task.CompletedTask;
+
+        ClearCompanies();
+        return RunAsync((user, token) => Directory.ListReviewCompaniesAsync(user, after, PageSize, token),
+            companies => _companies = companies);
+    }
+
+    private Task FindEvidenceAsync()
+    {
+        if (!CanBrowse)
+            return Task.CompletedTask;
+
+        ResetEvidence();
+        var company = _companyId;
+        if (_companies?.Items.Any(item => item.Id == company) != true ||
+            _from is not { } from || _through is not { } through || from == default || from > through)
+        {
+            _message = "Choose a company and valid reporting dates.";
+            return Task.CompletedTask;
+        }
+
+        return RunAsync(async (user, token) =>
+        {
+            var scope = await Reader.FindPublishedScopeAsync(user, company, from, through, token);
+            if (scope is null)
+                throw new ReviewedCashScopeUnavailableException();
+            var page = await Reader.ListCandidatesAsync(user, company, scope.Value, from, through,
+                pageSize: PageSize, cancellationToken: token);
+            return (Scope: scope.Value, Page: page ?? throw new ReviewedCashScopeUnavailableException());
+        }, found =>
+        {
+            if (_companyId != company || _from != from || _through != through)
+                return;
+
+            _basis = (company, found.Scope, from, through);
+            _candidates = found.Page;
+        });
+    }
+
+    private Task LoadPageAsync(int after)
+    {
+        if (!CanBrowse || _basis is not { } basis ||
+            (after != 0 && after != _candidates?.NextAfterLineId))
+            return Task.CompletedTask;
+
+        ClearPreview();
+        return RunAsync(async (user, token) => await Reader.ListCandidatesAsync(user, basis.CompanyId,
+            basis.ScopeId, basis.From, basis.Through, after, PageSize, token)
+            ?? throw new ReviewedCashScopeUnavailableException(), page =>
+        {
+            if (_basis != basis)
+                return;
+
+            _afterLine = after;
+            _candidates = page;
+        });
+    }
+
+    private void SelectLine(int lineId, bool selected)
+    {
+        if (!CanBrowse || _candidates?.Items.Any(row => row.LineId == lineId) != true)
+            return;
+
+        if (selected && _selected.Count < MaxSelected)
+            _selected.Add(lineId);
+        else if (!selected)
+            _selected.Remove(lineId);
+        ClearPreview();
+    }
+
+    private Task PreviewAsync()
+    {
+        if (!CanBrowse || _basis is not { } basis || _selected.Count is < 1 or > MaxSelected)
+            return Task.CompletedTask;
+
+        ClearPreview();
+        var cutoffInput = _cutoff;
+        if (!DateTimeOffset.TryParseExact(cutoffInput.Trim(), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var cutoff)
+            || cutoff == default || cutoff > DateTimeOffset.UtcNow)
+        {
+            _message = "Enter a UTC cutoff in YYYY-MM-DD HH:MM:SS format, not in the future.";
+            return Task.CompletedTask;
+        }
+
+        var selected = _selected.Order().ToArray();
+        return RunAsync((user, token) => Reader.PreviewScopedAsync(user, basis.CompanyId, basis.ScopeId,
+            basis.From, basis.Through, cutoff, selected, token), result =>
+        {
+            if (_basis != basis || _cutoff != cutoffInput || !_selected.SetEquals(selected))
+                return;
+
+            _preview = result;
+            _previewCutoff = cutoff;
+        });
+    }
+
+    private async Task RunAsync<T>(Func<System.Security.Claims.ClaimsPrincipal, CancellationToken, Task<T>> read,
+        Action<T> apply)
+    {
+        var generation = _generation;
+        var token = _lifetime.Token;
+        bool Current() => !_disposed && _generation == generation;
+        _busy = true;
+        _message = null;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            if (!Current())
+                return;
+            var result = await read(user, token);
+            if (Current())
+                apply(result);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException)
+        {
+            if (Current())
+            {
+                ClearCompanies();
+                _message = "You no longer have access to this depreciation evidence.";
+            }
+        }
+        catch (Exception ex) when (ex is ReviewedCashScopeUnavailableException or ArgumentException)
+        {
+            if (Current())
+            {
+                ResetEvidence();
+                _message = "A published scope must cover the entire period and the selected evidence must still be eligible. Refresh and try again.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Depreciation evidence read failed: {FailureType}", ex.GetType().Name);
+            if (Current())
+            {
+                ClearCompanies();
+                _message = "Depreciation evidence could not be loaded. Refresh and try again.";
+            }
+        }
+        finally
+        {
+            if (Current())
+                _busy = false;
+        }
+    }
+
+    private void ClearCompanies()
+    {
+        _companies = null;
+        _companyId = 0;
+        ResetEvidence();
+    }
+
+    private void ResetEvidence()
+    {
+        _basis = null;
+        _candidates = null;
+        _afterLine = 0;
+        ClearSelection();
+    }
+
+    private void ClearSelection()
+    {
+        _selected.Clear();
+        ClearPreview();
+    }
+
+    private void ClearPreview()
+    {
+        _preview = null;
+        _message = null;
+    }
+
+    private static string Amount(decimal value) => value.ToString("G29", CultureInfo.CurrentCulture);
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

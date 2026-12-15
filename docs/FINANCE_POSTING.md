@@ -178,3 +178,10 @@ A report may include unclassified cash: the total still reconciles, but the cate
 The internal depreciation preview can compare accrual profit with classified operating cash. It applies only explicitly selected fixed-asset depreciation expense lines whose effective recorded decision is approval at the requested cutoff. It shows recorded rejections separately from unreviewed lines and refuses a decision whose source evidence is no longer eligible. The preview does not adjust working capital, infer other noncash activity, or expose a customer report.
 
 Internal depreciation evidence discovery, preview, and review recording require the stored `DepreciationReviewApprover` role and explicit active `Approve` and `ReviewDepreciation` grants in that company. An approval grant in another company does not carry over the review permission. The generic tenant user role editor does not assign the separate review role.
+
+
+## Depreciation evidence preview
+
+Open **Depreciation evidence** with the dedicated reviewer role and explicit company approval and depreciation review grants. Choose an authorized company and inclusive reporting dates covered by one published cash-account scope. Select up to 50 posted lines, including across pages, and enter a UTC cutoff as `YYYY-MM-DD HH:MM:SS`.
+
+The preview separates decisions applied at the cutoff, declined evidence and lines not yet reviewed at that cutoff. It shows net profit, the adjusted subtotal, classified operating cash, the difference and unclassified cash. It never records a decision or changes the report, and does not establish a complete reconciliation. If grants change or evidence is no longer eligible, refresh and select the evidence again.
