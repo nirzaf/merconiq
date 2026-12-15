@@ -10,12 +10,54 @@ using Microsoft.Extensions.Options;
 
 namespace Merconiq.Web.Security;
 
-/// <summary>Internal write boundary; does not provision approvers or expose a route.</summary>
+/// <summary>Internal review boundary; does not provision approvers or expose a route.</summary>
 internal sealed class DepreciationReviewService(
     IServiceScopeFactory scopeFactory, ITenantContext requestTenant, IOptions<IdentityOptions> identityOptions)
 {
     internal const string ReviewerRole = "DepreciationReviewApprover";
     internal const string AuditAction = "RecordedDepreciationReview";
+
+    public Task<DepreciationCandidatePage?> ListCandidatesAsync(ClaimsPrincipal principal,
+        int companyId, int scopeId, DateOnly fromDate, DateOnly throughDate, int afterLineId = 0,
+        int pageSize = 25, CancellationToken cancellationToken = default) =>
+        ReadWithApprovalAsync(principal, companyId,
+            banking => banking.ListDepreciationCandidatesAsync(companyId, scopeId, fromDate,
+                throughDate, afterLineId, pageSize, cancellationToken), cancellationToken);
+
+    public Task<RecordedDepreciationBridgePreview> PreviewAsync(ClaimsPrincipal principal,
+        int companyId, DateOnly fromDate, DateOnly throughDate, DateTimeOffset cutoff,
+        IReadOnlyCollection<int> selectedLineIds, CancellationToken cancellationToken = default) =>
+        ReadWithApprovalAsync(principal, companyId,
+            banking => banking.ReadRecordedDepreciationBridgePreviewAsync(companyId, fromDate,
+                throughDate, cutoff, selectedLineIds, cancellationToken), cancellationToken);
+
+    private async Task<T> ReadWithApprovalAsync<T>(ClaimsPrincipal principal, int companyId,
+        Func<BankingFeedService, Task<T>> read, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (companyId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(companyId));
+
+        var (tenant, actor, stamp) = CashDecisionService.RequireBoundIdentity(
+            principal, requestTenant, identityOptions.Value, "depreciation reviewer");
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = CashDecisionService.ResolveDatabase(scope.ServiceProvider, tenant, "Depreciation review");
+        await RequireApprovalAsync(db, tenant, actor, stamp, companyId, cancellationToken);
+        var result = await read(new BankingFeedService(db,
+            scope.ServiceProvider.GetRequiredService<ILogger<BankingFeedService>>()));
+        // The evidence read uses a separate snapshot; check the live grant again before disclosure.
+        await RequireApprovalAsync(db, tenant, actor, stamp, companyId, cancellationToken);
+        return result;
+    }
+
+    private static async Task RequireApprovalAsync(InventoryDbContext db, string tenant, string actor,
+        string stamp, int companyId, CancellationToken cancellationToken)
+    {
+        var grants = await CashDecisionService.ReadCurrentGrantsAsync(
+            db, tenant, actor, stamp, companyId, 0, 2, ReviewerRole, cancellationToken);
+        if (grants.Count != 1)
+            throw new UnauthorizedAccessException("A dedicated depreciation reviewer role and active company approval grant are required.");
+    }
 
     public async Task<long> RecordAsync(ClaimsPrincipal principal, int companyId, int scopeId, int lineId,
         int expectedJournalId, Guid requestId, long? expectedReviewId, bool approved, string reason,
@@ -40,10 +82,7 @@ internal sealed class DepreciationReviewService(
         {
             await unit.AcquireTenantOperationLockAsync(
                 FormattableString.Invariant($"depreciation-review-request:{companyId}:{actor}:{requestId:N}"), cancellationToken);
-            var grants = await CashDecisionService.ReadCurrentGrantsAsync(
-                db, tenant, actor, stamp, companyId, 0, 2, ReviewerRole, cancellationToken);
-            if (grants.Count != 1)
-                throw new UnauthorizedAccessException("A dedicated depreciation reviewer role and active company approval grant are required.");
+            await RequireApprovalAsync(db, tenant, actor, stamp, companyId, cancellationToken);
 
             var replay = await FindRequestAsync();
             if (replay is not null)

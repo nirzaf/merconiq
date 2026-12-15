@@ -357,9 +357,23 @@ public sealed class FixedAssetPostgreSqlTests
             writer.RecordAsync(principal, setup.CompanyId, scope.Id, line.Id, journalId ?? journal,
                 request ?? key, previous, approved, reason, CancellationToken.None);
 
+        Task<DepreciationCandidatePage?> List(int companyId, int pageSize = 25) =>
+            writer.ListCandidatesAsync(principal, companyId, scope.Id, scope.EffectiveFrom,
+                scope.EffectiveThrough, pageSize: pageSize, cancellationToken: CancellationToken.None);
+        Task<RecordedDepreciationBridgePreview> Preview(int companyId, DateTimeOffset cutoff) =>
+            writer.PreviewAsync(principal, companyId, scope.EffectiveFrom, scope.EffectiveThrough,
+                cutoff, [line.Id], CancellationToken.None);
+
         // An approval grant, a stored cash role and an untrusted depreciation role claim do not suffice.
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, DateTimeOffset.UtcNow));
         await AddStoredRoleAsync(DepreciationReviewService.ReviewerRole);
+        Assert.Equal(line.Id, Assert.Single((await List(setup.CompanyId))!.Items).LineId);
+        await Assert.ThrowsAsync<ArgumentException>(() => List(setup.CompanyId, 51));
+        var otherCompany = await CreateBareCompanyAsync(tenant, "REVIEW-OTHER");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(otherCompany));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(otherCompany, DateTimeOffset.UtcNow));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Submit(journalId: journal + 1000));
 
         await using (var failing = Provider(new FailDepreciationReviewAudit()))
@@ -385,9 +399,17 @@ public sealed class FixedAssetPostgreSqlTests
         Assert.Equal(2, audit.Length);
         Assert.All(audit, row => Assert.Equal(id, row.Username));
 
+        var at = await db.LedgerDepreciationReviews.Where(row => row.Id == first[0])
+            .Select(row => row.RecordedAt).SingleAsync(CancellationToken.None);
+        var historicalPreview = await Preview(setup.CompanyId, at);
+        Assert.Equal(first[0], Assert.Single(historicalPreview.Reviews).ReviewId);
+        Assert.Single(historicalPreview.Preview.Adjustments);
+
         membership.Capabilities = CompanyCapability.View;
         await db.SaveChangesAsAsync(Actor, CancellationToken.None);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, at));
 
         async Task AddStoredRoleAsync(string name)
         {
