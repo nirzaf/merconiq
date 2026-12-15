@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Scoped read-only depreciation preview applies retained approvals at an explicit UTC cutoff without exposing reviewer identity or notes.
+
 - Read-only API for eligible depreciation evidence in a published company scope. It requires the current dedicated reviewer role and both explicit company grants; no review is written.
 
 - Internal tenant administration can grant or revoke the dedicated depreciation reviewer role with audit and session invalidation. The role alone grants no company access. No public route or automatic assignment.

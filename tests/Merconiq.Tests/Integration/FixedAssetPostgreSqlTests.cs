@@ -618,9 +618,58 @@ public sealed class FixedAssetPostgreSqlTests
         Assert.Empty((await endPage.Content.ReadFromJsonAsync<ApiResponse<DepreciationCandidatePage>>())!.Data!.Items);
         Assert.False(await db.LedgerDepreciationReviews.AnyAsync(CancellationToken.None));
 
+        string PreviewRoute(int company, int scopeId, DateTimeOffset cutoff, int lineId) =>
+            FormattableString.Invariant($"/api/v1/companies/{company}/depreciation-review/scopes/{scopeId}/preview?fromDate={scope.EffectiveFrom:yyyy-MM-dd}&throughDate={scope.EffectiveThrough:yyyy-MM-dd}&cutoff={cutoff.UtcDateTime:yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'}&lineIds={lineId}");
+
+        var before = DateTimeOffset.UtcNow.AddMinutes(-1);
+        string previewPath = PreviewRoute(setup.CompanyId, scope.Id, before, line.Id);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(previewPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await authenticated.GetAsync(PreviewRoute(foreign, scope.Id, before, line.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await authenticated.GetAsync(previewPath + $"&lineIds={line.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await authenticated.GetAsync(previewPath.Replace("Z&lineIds", "&lineIds"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await authenticated.GetAsync(PreviewRoute(setup.CompanyId, int.MaxValue, before, line.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await authenticated.GetAsync(PreviewRoute(setup.CompanyId, scope.Id, before, int.MaxValue))).StatusCode);
+
+        using var unread = await authenticated.GetAsync(previewPath);
+        Assert.Equal(HttpStatusCode.OK, unread.StatusCode);
+        Assert.True(unread.Headers.CacheControl?.NoStore);
+        var unreviewed = (await unread.Content.ReadFromJsonAsync<ApiResponse<RecordedDepreciationBridgePreview>>())!.Data!;
+        Assert.Empty(unreviewed.Reviews);
+        Assert.Empty(unreviewed.Preview.Adjustments);
+        Assert.Equal(line.Id, Assert.Single(unreviewed.Preview.UnselectedCandidateLineIds));
+        Assert.False(await db.LedgerDepreciationReviews.AnyAsync(CancellationToken.None));
+
+        var retained = new LedgerDepreciationReview
+        {
+            TenantId = tenant, CompanyId = setup.CompanyId, LedgerCashScopeId = scope.Id,
+            JournalLineId = line.Id, JournalEntryId = journal, ActorId = id,
+            RequestId = Guid.NewGuid(), Approved = true, Reason = "Synthetic private review note"
+        };
+        db.LedgerDepreciationReviews.Add(retained);
+        await db.SaveChangesAsync(CancellationToken.None);
+        using var accepted = await authenticated.GetAsync(
+            PreviewRoute(setup.CompanyId, scope.Id, DateTimeOffset.UtcNow.AddMinutes(1), line.Id));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        var json = await accepted.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(retained.Reason, json, StringComparison.Ordinal);
+        Assert.DoesNotContain(id, json, StringComparison.Ordinal);
+        var applied = (await accepted.Content.ReadFromJsonAsync<ApiResponse<RecordedDepreciationBridgePreview>>())!.Data!;
+        Assert.True(Assert.Single(applied.Reviews).Approved);
+        Assert.Equal(line.Id, Assert.Single(applied.Preview.Adjustments).JournalLineId);
+        using var historical = await authenticated.GetAsync(previewPath);
+        Assert.Equal(HttpStatusCode.OK, historical.StatusCode);
+        Assert.Empty((await historical.Content.ReadFromJsonAsync<ApiResponse<RecordedDepreciationBridgePreview>>())!.Data!.Reviews);
+        Assert.Equal(1, await db.LedgerDepreciationReviews.CountAsync(CancellationToken.None));
+
         grant.Capabilities = CompanyCapability.Approve;
         await db.SaveChangesAsync(CancellationToken.None);
         Assert.Equal(HttpStatusCode.Forbidden, (await authenticated.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await authenticated.GetAsync(previewPath)).StatusCode);
     }
 
     private sealed class FailDepreciationReviewAudit(string action = DepreciationReviewService.AuditAction)

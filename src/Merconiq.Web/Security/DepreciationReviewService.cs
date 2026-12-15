@@ -31,6 +31,13 @@ internal sealed class DepreciationReviewService(
             banking => banking.ReadRecordedDepreciationBridgePreviewAsync(companyId, fromDate,
                 throughDate, cutoff, selectedLineIds, cancellationToken), cancellationToken);
 
+    public Task<RecordedDepreciationBridgePreview> PreviewScopedAsync(ClaimsPrincipal principal,
+        int companyId, int scopeId, DateOnly fromDate, DateOnly throughDate, DateTimeOffset cutoff,
+        IReadOnlyCollection<int> selectedLineIds, CancellationToken cancellationToken = default) =>
+        ReadWithApprovalAsync(principal, companyId,
+            banking => banking.ReadScopedDepreciationBridgePreviewAsync(companyId, scopeId, fromDate,
+                throughDate, cutoff, selectedLineIds, cancellationToken), cancellationToken);
+
     private async Task<T> ReadWithApprovalAsync<T>(ClaimsPrincipal principal, int companyId,
         Func<BankingFeedService, Task<T>> read, CancellationToken cancellationToken)
     {

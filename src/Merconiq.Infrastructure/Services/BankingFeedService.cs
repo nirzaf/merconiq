@@ -250,9 +250,20 @@ public sealed class BankingFeedService(
         (await ReadCashBridgeCoreAsync(companyId, fromDate, toDate, reviewCutoff, candidateLineIds,
             applyRecordedReviews: true, cancellationToken)).Preview!;
 
+    /// <summary>Previews an exact published scope and depreciation-only selection without writes.</summary>
+    public async Task<RecordedDepreciationBridgePreview> ReadScopedDepreciationBridgePreviewAsync(
+        int companyId, int scopeId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
+        IReadOnlyCollection<int> candidateLineIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scopeId);
+        return (await ReadCashBridgeCoreAsync(companyId, fromDate, toDate, reviewCutoff, candidateLineIds,
+            applyRecordedReviews: true, cancellationToken, scopeId)).Preview!;
+    }
+
     private async Task<(ReviewedCashBridgeEvidence Evidence, RecordedDepreciationBridgePreview? Preview)>
         ReadCashBridgeCoreAsync(int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
-            IReadOnlyCollection<int> candidateLineIds, bool applyRecordedReviews, CancellationToken cancellationToken)
+            IReadOnlyCollection<int> candidateLineIds, bool applyRecordedReviews, CancellationToken cancellationToken,
+            int? expectedScopeId = null)
     {
         ValidateReviewedCashRead(companyId, fromDate, toDate, reviewCutoff);
         ArgumentNullException.ThrowIfNull(candidateLineIds);
@@ -269,6 +280,8 @@ public sealed class BankingFeedService(
         {
             var reviewed = await ReadReviewedCashWithinSnapshotAsync(companyId, fromDate, toDate,
                 cutoff, cancellationToken);
+            if (expectedScopeId is { } scopeId && reviewed.ScopeRevisionId != scopeId)
+                throw new ReviewedCashScopeUnavailableException();
             var cashAccounts = reviewed.Classifications.Reconciliation.AccountIds.ToArray();
             var candidates = await (
                 from line in context.JournalLines.AsNoTracking()
@@ -297,7 +310,8 @@ public sealed class BankingFeedService(
                         : null
                 })
                 .ToArrayAsync(cancellationToken);
-            if (candidates.Length != requested.Length)
+            if (candidates.Length != requested.Length ||
+                (expectedScopeId.HasValue && candidates.Any(line => line.DepreciationOrigin is null)))
                 throw new ArgumentException("A selected line is not eligible in this company, period and cash scope.",
                     nameof(candidateLineIds));
 
