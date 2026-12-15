@@ -1,0 +1,298 @@
+@page "/Finance/CashLineReview"
+@using Merconiq.Infrastructure.Services
+@using Merconiq.Web.Security
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Roles = CashDecisionService.ClassifierRole)]
+@implements IDisposable
+@inject CashDecisionService Review
+@inject ILogger<CashLineReview> Logger
+
+<PageTitle>Cash line review preview</PageTitle>
+<h1>Cash line review preview</h1>
+<p>Inspect posted cash lines in a published period. This page does not record, correct or withdraw decisions.</p>
+
+<button type="button" class="cash-review-action" disabled="@(!_interactive || _busy)" @onclick="RefreshAsync">Refresh companies</button>
+@if (_busy)
+{
+    <p role="status">Loading cash review information…</p>
+}
+@if (_message is not null)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-4">@_message</MudAlert>
+}
+@if (_companies is { } companies)
+{
+    <section class="mt-4" aria-labelledby="review-company-heading">
+        <h2 id="review-company-heading">1. Company</h2>
+        @if (companies.Items.Count == 0)
+        {
+            <p>No companies are available to your account.</p>
+        }
+        @foreach (var company in companies.Items)
+        {
+            <button type="button" class="cash-review-action" disabled="@_busy" aria-pressed="@(_companyId == company.Id ? "true" : "false")"
+                    @onclick="() => SelectCompanyAsync(company.Id)">@company.Code · @company.LegalName</button>
+        }
+        @if (companies.NextAfterCompanyId is int next)
+        {
+            <button type="button" class="cash-review-action" disabled="@_busy" @onclick="() => LoadCompaniesAsync(next)">Next companies</button>
+        }
+    </section>
+}
+@if (_periods is { } periods)
+{
+    <section class="mt-4" aria-labelledby="review-period-heading">
+        <h2 id="review-period-heading">2. Published period</h2>
+        @if (periods.Items.Count == 0)
+        {
+            <p>No published cash review periods are available.</p>
+        }
+        @foreach (var period in periods.Items)
+        {
+            <button type="button" class="cash-review-action" disabled="@_busy" aria-pressed="@(_scopeId == period.Id ? "true" : "false")"
+                    @onclick="() => SelectPeriodAsync(period.Id)">@period.From.ToString("d") to @period.Through.ToString("d")</button>
+        }
+        @if (periods.NextAfterScopeId is int next)
+        {
+            <button type="button" class="cash-review-action" disabled="@_busy" @onclick="() => LoadPeriodsAsync(next)">Next periods</button>
+        }
+    </section>
+}
+@if (_lines is { } lines)
+{
+    <section class="mt-4" aria-labelledby="review-lines-heading">
+        <h2 id="review-lines-heading">3. Posted cash lines</h2>
+        @if (lines.Items.Count == 0)
+        {
+            <p>No posted cash lines are available for this period.</p>
+        }
+        else
+        {
+            <div class="cash-flow-table" role="region" aria-label="Posted cash lines" tabindex="0">
+                <table>
+                    <caption>Amounts in the company’s base currency</caption>
+                    <thead><tr><th scope="col">Line</th><th scope="col">Posted</th><th scope="col">Debit</th><th scope="col">Credit</th><th scope="col">Evidence</th></tr></thead>
+                    <tbody>
+                        @foreach (var line in lines.Items)
+                        {
+                            <tr>
+                                <th scope="row">@line.Id</th><td>@line.PostingDate.ToString("d")</td><td>@Amount(line.Debit)</td><td>@Amount(line.Credit)</td>
+                                <td><button type="button" class="cash-review-action" disabled="@_busy"
+                                            @onclick="() => InspectAsync(line.Id)">Inspect line @line.Id</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (lines.NextAfterLineId is int next)
+        {
+            <button type="button" class="cash-review-action" disabled="@_busy" @onclick="() => LoadLinesAsync(next)">Next lines</button>
+        }
+    </section>
+}
+@if (_evidence is { } evidence)
+{
+    <section class="mt-4" aria-labelledby="review-evidence-heading" aria-live="polite">
+        <h2 id="review-evidence-heading">Evidence for line @evidence.JournalLineId</h2>
+        <p>Journal @evidence.JournalEntryId · @evidence.PostingDate.ToString("d") · Account @evidence.AccountId</p>
+        <p>Debit @Amount(evidence.Debit) · Credit @Amount(evidence.Credit)</p>
+        <p>@Describe(evidence.State) @evidence.Category</p>
+        @if (evidence.ReversalOfJournalEntryId is int original)
+        {
+            <p>Reverses journal @original. Reversal evidence does not inherit a classification.</p>
+        }
+    </section>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private const int PageSize = 15;
+    private readonly CancellationTokenSource _lifetime = new();
+    private Task<AuthenticationState>? _previousAuthenticationState;
+    private CashDecisionService.CompanyChoicePage? _companies;
+    private CashDecisionService.ScopeChoicePage? _periods;
+    private CashLineChoicePage? _lines;
+    private CashLineReviewEvidence? _evidence;
+    private int _companyId;
+    private int _scopeId;
+    private int _generation;
+    private bool _interactive;
+    private bool _busy;
+    private bool _disposed;
+    private string? _message;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _interactive = true;
+        await RefreshAsync();
+        if (!_disposed)
+            StateHasChanged();
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_previousAuthenticationState, AuthenticationState))
+            return Task.CompletedTask;
+
+        _previousAuthenticationState = AuthenticationState;
+        _generation++;
+        _busy = false;
+        ClearCompanies();
+        return _interactive ? RefreshAsync() : Task.CompletedTask;
+    }
+
+    private Task RefreshAsync() => LoadCompaniesAsync(0);
+
+    private Task LoadCompaniesAsync(int after)
+    {
+        if (!CanStart)
+            return Task.CompletedTask;
+
+        ClearCompanies();
+        return RunAsync((user, token) => Review.ListReviewCompaniesAsync(user, after, PageSize, token),
+            page => _companies = page);
+    }
+
+    private Task SelectCompanyAsync(int company)
+    {
+        if (!CanStart || _companies?.Items.Any(item => item.Id == company) != true)
+            return Task.CompletedTask;
+
+        _companyId = company;
+        return LoadPeriodsAsync(0);
+    }
+
+    private Task LoadPeriodsAsync(int after)
+    {
+        if (!CanStart || _companyId == 0)
+            return Task.CompletedTask;
+
+        _periods = null;
+        _scopeId = 0;
+        _lines = null;
+        _evidence = null;
+        int company = _companyId;
+        return RunAsync((user, token) => Review.ListPublishedScopesAsync(user, company, after, PageSize, token),
+            page => _periods = page);
+    }
+
+    private Task SelectPeriodAsync(int scope)
+    {
+        if (!CanStart || _periods?.Items.Any(item => item.Id == scope) != true)
+            return Task.CompletedTask;
+
+        _scopeId = scope;
+        return LoadLinesAsync(0);
+    }
+
+    private Task LoadLinesAsync(int after)
+    {
+        if (!CanStart || _companyId == 0 || _scopeId == 0)
+            return Task.CompletedTask;
+
+        _lines = null;
+        _evidence = null;
+        int company = _companyId, scope = _scopeId;
+        return RunAsync((user, token) => Review.ListReviewLinesAsync(user, company, scope, after, PageSize, token),
+            page =>
+            {
+                _lines = page;
+                if (page is null)
+                    _message = "This published period is no longer available.";
+            });
+    }
+
+    private Task InspectAsync(int lineId)
+    {
+        if (!CanStart || _lines?.Items.Any(line => line.Id == lineId) != true)
+            return Task.CompletedTask;
+
+        _evidence = null;
+        int company = _companyId, scope = _scopeId;
+        return RunAsync((user, token) => Review.PreviewAsync(user, company, scope, lineId, token),
+            evidence =>
+            {
+                _evidence = evidence;
+                if (evidence is null)
+                    _message = "This posted line is no longer available.";
+            });
+    }
+
+    private bool CanStart => _interactive && !_busy && !_disposed;
+
+    private async Task RunAsync<T>(Func<System.Security.Claims.ClaimsPrincipal, CancellationToken, Task<T>> read, Action<T> apply)
+    {
+        int generation = _generation;
+        bool Current() => !_disposed && generation == _generation;
+
+        _busy = true;
+        _message = null;
+        var token = _lifetime.Token;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            if (!Current())
+                return;
+            var value = await read(user, token);
+            if (Current())
+                apply(value);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException)
+        {
+            if (Current())
+            {
+                ClearCompanies();
+                _message = "You no longer have access to this cash review.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load the cash review preview");
+            if (Current())
+            {
+                ClearCompanies();
+                _message = "Cash review information could not be loaded. Refresh and try again.";
+            }
+        }
+        finally
+        {
+            if (Current())
+                _busy = false;
+        }
+    }
+
+    private void ClearCompanies()
+    {
+        _companies = null;
+        _periods = null;
+        _lines = null;
+        _evidence = null;
+        _companyId = 0;
+        _scopeId = 0;
+        _message = null;
+    }
+
+    private static string Amount(decimal amount) => amount.ToString("0.00##########################", CultureInfo.CurrentCulture);
+
+    private static string Describe(CashLineReviewState state) => state switch
+    {
+        CashLineReviewState.InternalTransfer => "Internal cash transfer. This line is not classified.",
+        CashLineReviewState.LegacyHistory => "Legacy review history. This line is read-only.",
+        CashLineReviewState.Withdrawn => "Classification withdrawn.",
+        CashLineReviewState.Classified => "Recorded classification:",
+        _ => "No classification recorded."
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

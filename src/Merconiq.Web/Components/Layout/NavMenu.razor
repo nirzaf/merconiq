@@ -22,6 +22,11 @@
             <MudNavLink Href="/Finance/ReviewedCashFlow" Icon="@Icons.Material.Filled.Assessment">Reviewed cash flow</MudNavLink>
         </Authorized>
     </AuthorizeView>
+    <AuthorizeView Roles="@CashDecisionService.ClassifierRole">
+        <Authorized>
+            <MudNavLink Href="/Finance/CashLineReview" Icon="@Icons.Material.Filled.Assignment">Cash line review preview</MudNavLink>
+        </Authorized>
+    </AuthorizeView>
     <AuthorizeView Roles="Admin">
         <Authorized>
             <MudNavLink Href="/Users" Icon="@Icons.Material.Filled.People">User Management</MudNavLink>
