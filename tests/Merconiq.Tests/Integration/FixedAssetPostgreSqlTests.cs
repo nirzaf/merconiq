@@ -220,6 +220,31 @@ public sealed class FixedAssetPostgreSqlTests
         var revision = await WriteReviewAsync(expense.Id, receipt.JournalEntryId, previous: approved.Id);
         revision.RecordedAt.Should().BeAfter(approved.RecordedAt);
         revision.Approved.Should().BeFalse();
+
+        var before = await ReadBridgeAsync(cutoff);
+        before.Reviews.Should().BeEmpty();
+        before.Preview.Adjustments.Should().BeEmpty();
+        before.Preview.UnselectedCandidateLineIds.Should().BeEquivalentTo([unverified.Id, expense.Id]);
+
+        var asApproved = await ReadBridgeAsync(approved.RecordedAt);
+        asApproved.Reviews.Should().ContainSingle().Which.Should().Be(
+            new DepreciationBridgeReview(expense.Id, approved.Id, true));
+        asApproved.Preview.Adjustments.Should().ContainSingle().Which.Should().Be(
+            new CashBridgePreviewAdjustment(expense.Id, expense.Debit));
+        asApproved.Preview.UnselectedCandidateLineIds.Should().Equal(unverified.Id);
+        asApproved.Preview.AdjustedAccrualSubtotal.Should().Be(asApproved.Preview.NetProfit + expense.Debit);
+
+        var asRejected = await ReadBridgeAsync(revision.RecordedAt);
+        asRejected.Reviews.Should().ContainSingle().Which.Should().Be(
+            new DepreciationBridgeReview(expense.Id, revision.Id, false));
+        asRejected.Preview.Adjustments.Should().BeEmpty();
+        asRejected.Preview.NetProfit.Should().Be(asApproved.Preview.NetProfit);
+        asRejected.Preview.ClassifiedOperatingCash.Should().Be(asApproved.Preview.ClassifiedOperatingCash);
+
+        Task<RecordedDepreciationBridgePreview> ReadBridgeAsync(DateTimeOffset at) =>
+            reader.ReadRecordedDepreciationBridgePreviewAsync(setup.CompanyId, from, through, at,
+                [unverified.Id, expense.Id], CancellationToken.None);
+
         await AssertRefusedAsync(expense.Id, receipt.JournalEntryId, "23505");
         await AssertRefusedAsync(expense.Id, receipt.JournalEntryId, "23505", approved.Id);
         await AssertRefusedAsync(expense.Id, receipt.JournalEntryId, "23505", revision.Id, requestId);
@@ -265,6 +290,14 @@ public sealed class FixedAssetPostgreSqlTests
         var otherLegResult = await reader.ReadReviewedCashBridgeEvidenceAsync(setup.CompanyId, from, through, cutoff,
             [counterLeg.Id], CancellationToken.None);
         otherLegResult.CandidateLines.Single().DepreciationOrigin.Should().BeNull();
+
+        var expenseAccount = await context.ChartOfAccounts.SingleAsync(account => account.Id == expense.ChartOfAccountId,
+            CancellationToken.None);
+        expenseAccount.AccountClass = AccountClass.Income;
+        await context.SaveChangesAsync(CancellationToken.None);
+        Func<Task> staleApproval = () => ReadBridgeAsync(approved.RecordedAt);
+        await staleApproval.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Recorded depreciation review no longer matches eligible evidence.");
     }
 
     [PostgreSqlFact]

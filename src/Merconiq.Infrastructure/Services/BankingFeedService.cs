@@ -238,7 +238,21 @@ public sealed class BankingFeedService(
     /// not an adjustment decision or an authorization check.</summary>
     public async Task<ReviewedCashBridgeEvidence> ReadReviewedCashBridgeEvidenceAsync(
         int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
-        IReadOnlyCollection<int> candidateLineIds, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<int> candidateLineIds, CancellationToken cancellationToken = default) =>
+        (await ReadCashBridgeCoreAsync(companyId, fromDate, toDate, reviewCutoff, candidateLineIds,
+            applyRecordedReviews: false, cancellationToken)).Evidence;
+
+    /// <summary>Provides an internal partial preview using only eligible, recorded depreciation approvals
+    /// visible at the requested cutoff. This is not authorization, finalization or a complete cash-flow statement.</summary>
+    public async Task<RecordedDepreciationBridgePreview> ReadRecordedDepreciationBridgePreviewAsync(
+        int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
+        IReadOnlyCollection<int> candidateLineIds, CancellationToken cancellationToken = default) =>
+        (await ReadCashBridgeCoreAsync(companyId, fromDate, toDate, reviewCutoff, candidateLineIds,
+            applyRecordedReviews: true, cancellationToken)).Preview!;
+
+    private async Task<(ReviewedCashBridgeEvidence Evidence, RecordedDepreciationBridgePreview? Preview)>
+        ReadCashBridgeCoreAsync(int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
+            IReadOnlyCollection<int> candidateLineIds, bool applyRecordedReviews, CancellationToken cancellationToken)
     {
         ValidateReviewedCashRead(companyId, fromDate, toDate, reviewCutoff);
         ArgumentNullException.ThrowIfNull(candidateLineIds);
@@ -248,11 +262,13 @@ public sealed class BankingFeedService(
         if (requested.Any(id => id <= 0) || requested.Distinct().Count() != requested.Length)
             throw new ArgumentException("Select distinct positive posted line IDs.", nameof(candidateLineIds));
 
+        var cutoff = reviewCutoff.ToUniversalTime();
         ReviewedCashBridgeEvidence? result = null;
+        RecordedDepreciationBridgePreview? preview = null;
         await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
         {
             var reviewed = await ReadReviewedCashWithinSnapshotAsync(companyId, fromDate, toDate,
-                reviewCutoff.ToUniversalTime(), cancellationToken);
+                cutoff, cancellationToken);
             var cashAccounts = reviewed.Classifications.Reconciliation.AccountIds.ToArray();
             var candidates = await (
                 from line in context.JournalLines.AsNoTracking()
@@ -288,8 +304,35 @@ public sealed class BankingFeedService(
             var profitAndLoss = await new FinanceStatementService(context)
                 .GetProfitAndLossAsync(companyId, fromDate, toDate, cancellationToken);
             result = new ReviewedCashBridgeEvidence(new ReviewedCashAccrualBasis(reviewed, profitAndLoss), candidates);
+            if (!applyRecordedReviews)
+                return;
+
+            var tenant = context.CurrentTenantId;
+            var history = context.LedgerDepreciationReviews.AsNoTracking()
+                .Where(row => row.CompanyId == companyId && row.TenantId == tenant &&
+                    row.LedgerCashScopeId == reviewed.ScopeRevisionId && row.RecordedAt <= cutoff &&
+                    requested.Contains(row.JournalLineId));
+            var decisions = await history.Where(row => !history.Any(next => next.SupersedesReviewId == row.Id))
+                .OrderBy(row => row.JournalLineId)
+                .Select(row => new { row.Id, row.JournalLineId, row.JournalEntryId, row.Approved })
+                .ToArrayAsync(cancellationToken);
+            var byLine = candidates.ToDictionary(line => line.JournalLineId);
+            var selections = new List<CashBridgeReviewSelection>();
+            var statuses = new List<DepreciationBridgeReview>();
+            var seen = new HashSet<int>();
+            foreach (var decision in decisions)
+            {
+                var line = byLine[decision.JournalLineId];
+                if (!seen.Add(line.JournalLineId) || line.JournalEntryId != decision.JournalEntryId ||
+                    line.DepreciationOrigin is null)
+                    throw new InvalidOperationException("Recorded depreciation review no longer matches eligible evidence.");
+                if (decision.Approved)
+                    selections.Add(new CashBridgeReviewSelection(companyId, reviewed.ScopeRevisionId, cutoff, line));
+                statuses.Add(new DepreciationBridgeReview(line.JournalLineId, decision.Id, decision.Approved));
+            }
+            preview = new RecordedDepreciationBridgePreview(CashBridgePreview.Calculate(result, selections), statuses);
         }, cancellationToken);
-        return result ?? throw new InvalidOperationException("No cash bridge evidence was returned.");
+        return (result ?? throw new InvalidOperationException("No cash bridge evidence was returned."), preview);
     }
 
     /// <summary>Finds reviewable depreciation lines under one published cash scope, without

@@ -18,6 +18,12 @@ public sealed record CashBridgePreviewResult(
 
 public sealed record CashBridgePreviewAdjustment(int JournalLineId, decimal Amount);
 
+/// <summary>Only effective recorded decisions are listed. Unreviewed selected lines have no decision.</summary>
+public sealed record RecordedDepreciationBridgePreview(CashBridgePreviewResult Preview,
+    IReadOnlyList<DepreciationBridgeReview> Reviews);
+
+public sealed record DepreciationBridgeReview(int JournalLineId, long ReviewId, bool Approved);
+
 /// <summary>
 /// Applies only explicitly selected noncash profit lines to a read-only preview.
 /// Working capital, missing classifications and approval are deliberately not inferred.

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Internal partial cash-flow preview applies only selected, eligible depreciation evidence with a recorded approval at the requested cutoff. A later rejection changes future previews without rewriting history. No report or API change.
+
 - Internal classifier scope picker reads only published periods for the exact company, in bounded pages. The same stored company approval is required before and after reading.
 
 - Internal cash-line review preview requires the stored classifier role and an active company approval grant before and after the evidence read. No customer-facing interface is added.
