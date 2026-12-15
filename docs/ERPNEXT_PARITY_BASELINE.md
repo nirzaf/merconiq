@@ -126,5 +126,11 @@ and active classifications without exposing private reviewer notes. For an
 unreviewed line, the classifier can select a category and reason, review the
 exact submission, explicitly confirm, and see a durable decision receipt. A
 retry reuses the same request ID and payload. If a classification appeared after
-the preview, the original submission cannot replace it. Corrections, withdrawals,
-and role provisioning are not available from this workspace.
+the preview, the original submission cannot replace it. For an actively
+classified line, the reviewer can explicitly correct the category or withdraw
+the classification. Both require a reason and confirmation against the exact
+displayed predecessor. A competing decision makes that predecessor stale; the
+workspace cannot overwrite it. A withdrawal leaves the posted cash amount
+unchanged and unclassified in the reviewed report. Legacy histories, internal
+transfers, and already withdrawn lines remain read-only in this workspace.
+Role provisioning, indirect reporting and the legacy report are unchanged.

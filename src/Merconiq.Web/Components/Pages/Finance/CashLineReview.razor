@@ -10,7 +10,7 @@
 
 <PageTitle>Cash line review</PageTitle>
 <h1>Cash line review</h1>
-<p>Inspect posted cash lines in a published period and record their first classification. Corrections and withdrawals are not available here.</p>
+<p>Inspect posted cash lines in a published period and record, correct, or withdraw a classification.</p>
 
 <button type="button" class="cash-review-action" disabled="@(!CanBrowse)" @onclick="RefreshAsync">Refresh companies</button>
 @if (_busy)
@@ -94,7 +94,7 @@
 }
 @if (_receipt is { } receipt)
 {
-    <p role="status">Recorded classification @receipt.DecisionId for line @receipt.LineId.</p>
+    <p role="status">@ReceiptLabel(receipt.Kind) @receipt.DecisionId for line @receipt.LineId.</p>
 }
 @if (_evidence is { } evidence)
 {
@@ -107,27 +107,53 @@
         {
             <p>Reverses journal @original. Reversal evidence does not inherit a classification.</p>
         }
-        @if (evidence.State == CashLineReviewState.Unreviewed && _pending is null)
+        @if (_pending is null && (evidence.State == CashLineReviewState.Unreviewed ||
+             evidence.State == CashLineReviewState.Classified && evidence.CurrentDecisionId is > 0))
         {
-            <fieldset class="cash-flow-filters" disabled="@_busy">
-                <legend>First classification</legend>
-                <div>
-                    <label for="review-category">Category</label>
-                    <select id="review-category" @bind="_category">
-                        <option value="">Choose a category</option>
-                        @foreach (var category in Enum.GetValues<LedgerCashCategory>())
-                        {
-                            <option value="@category.ToString()">@category</option>
-                        }
-                    </select>
-                </div>
-                <div>
-                    <label for="review-reason">Reason</label>
-                    <textarea id="review-reason" maxlength="500" rows="3" @bind="_reason"></textarea>
-                    <small>The reason is retained in the audit history.</small>
-                </div>
-                <button type="button" class="cash-review-action" @onclick="ReviewDecision">Review classification</button>
-            </fieldset>
+            @if (evidence.State == CashLineReviewState.Classified)
+            {
+                <p>Current decision @evidence.CurrentDecisionId. Corrections and withdrawals leave the original decision in the audit history.</p>
+            }
+            @if (evidence.State == CashLineReviewState.Unreviewed || _revisionKind is not null)
+            {
+                <fieldset class="cash-flow-filters" disabled="@_busy">
+                    <legend>@(evidence.State == CashLineReviewState.Unreviewed ? "First classification" :
+                              _revisionKind == DecisionKind.Correct ? "Correct classification" : "Withdraw classification")</legend>
+                    @if (_revisionKind != DecisionKind.Withdraw)
+                    {
+                        <div>
+                            <label for="review-category">Category</label>
+                            <select id="review-category" @bind="_category">
+                                <option value="">Choose a category</option>
+                                @foreach (var category in Enum.GetValues<LedgerCashCategory>().Where(item => item != evidence.Category))
+                                {
+                                    <option value="@category.ToString()">@category</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    else
+                    {
+                        <p>The posted amount stays in the ledger and will be unclassified in the reviewed report.</p>
+                    }
+                    <div>
+                        <label for="review-reason">Reason</label>
+                        <textarea id="review-reason" maxlength="500" rows="3" @bind="_reason"></textarea>
+                        <small>The reason is retained in the audit history.</small>
+                    </div>
+                    <button type="button" class="cash-review-action" @onclick="ReviewDecision">
+                        @(_revisionKind == DecisionKind.Correct ? "Review correction" :
+                          _revisionKind == DecisionKind.Withdraw ? "Review withdrawal" : "Review classification")
+                    </button>
+                </fieldset>
+            }
+            else
+            {
+                <button type="button" class="cash-review-action" disabled="@(!CanBrowse)"
+                        @onclick="() => StartRevision(DecisionKind.Correct)">Correct classification</button>
+                <button type="button" class="cash-review-action" disabled="@(!CanBrowse)"
+                        @onclick="() => StartRevision(DecisionKind.Withdraw)">Withdraw classification</button>
+            }
         }
     </section>
 }
@@ -135,11 +161,22 @@
 @if (_pending is { } pending)
 {
     <section class="mt-4" aria-labelledby="review-confirm-heading">
-        <h2 id="review-confirm-heading">Confirm first classification</h2>
-        <p>Record @pending.Category for line @pending.LineId? The confirmed entry and reason are retained in the audit history.</p>
+        <h2 id="review-confirm-heading">@ConfirmationTitle(pending.Kind)</h2>
+        @if (pending.Kind == DecisionKind.First)
+        {
+            <p>Record @pending.Category for line @pending.LineId? The confirmed entry and reason are retained in the audit history.</p>
+        }
+        else if (pending.Kind == DecisionKind.Correct)
+        {
+            <p>Change line @pending.LineId from @pending.PreviousCategory to @pending.Category? This appends a correction to decision @pending.ExpectedDecisionId.</p>
+        }
+        else
+        {
+            <p>Withdraw @pending.PreviousCategory from line @pending.LineId? This appends a withdrawal to decision @pending.ExpectedDecisionId. The posted amount becomes unclassified.</p>
+        }
         <p><strong>Reason:</strong> @pending.Reason</p>
         <button type="button" class="cash-review-action" disabled="@_busy" @onclick="ConfirmAsync">
-            @(_submitUncertain ? "Retry same classification" : "Confirm classification")
+            @ConfirmationButton(pending.Kind)
         </button>
         <button type="button" class="cash-review-action" disabled="@_busy" @onclick="CancelAsync">Cancel and refresh evidence</button>
     </section>
@@ -165,12 +202,16 @@
 
     private string _category = "";
     private string _reason = "";
-    private PendingClassification? _pending;
-    private (int LineId, long DecisionId)? _receipt;
+    private DecisionKind? _revisionKind;
+    private PendingDecision? _pending;
+    private (int LineId, long DecisionId, DecisionKind Kind)? _receipt;
     private bool _submitUncertain;
 
-    private sealed record PendingClassification(
-        int CompanyId, int ScopeId, int LineId, LedgerCashCategory Category, string Reason, Guid RequestId);
+    private enum DecisionKind { First, Correct, Withdraw }
+
+    private sealed record PendingDecision(int CompanyId, int ScopeId, int LineId, DecisionKind Kind,
+        long? ExpectedDecisionId, LedgerCashCategory? PreviousCategory, LedgerCashCategory? Category,
+        string Reason, Guid RequestId);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -278,25 +319,76 @@
     private bool CanStart => _interactive && !_busy && !_disposed;
     private bool CanBrowse => CanStart && _pending is null;
 
+    private void StartRevision(DecisionKind kind)
+    {
+        if (!CanBrowse || kind is not (DecisionKind.Correct or DecisionKind.Withdraw) ||
+            _evidence is not { State: CashLineReviewState.Classified, CurrentDecisionId: > 0, Category: not null })
+            return;
+        ClearDecision();
+        _revisionKind = kind;
+        _message = null;
+    }
+
     private void ReviewDecision()
     {
-        if (!CanBrowse || _evidence is not { State: CashLineReviewState.Unreviewed, CurrentDecisionId: null } evidence ||
+        if (!CanBrowse || _evidence is not { } evidence ||
             evidence.CompanyId != _companyId || evidence.ScopeRevisionId != _scopeId ||
             _lines?.Items.Any(line => line.Id == evidence.JournalLineId) != true)
             return;
+        var kind = _revisionKind ?? DecisionKind.First;
+        if (kind == DecisionKind.First
+            ? evidence is not { State: CashLineReviewState.Unreviewed, CurrentDecisionId: null }
+            : evidence is not { State: CashLineReviewState.Classified, CurrentDecisionId: > 0, Category: not null })
+            return;
+
         var reason = _reason.Trim();
-        if (!Enum.TryParse<LedgerCashCategory>(_category, out var category) || !Enum.IsDefined(category) ||
-            reason.Length is < 1 or > 500)
+        if (reason.Length is < 1 or > 500)
         {
-            _message = "Choose a category and enter a reason of 1–500 characters.";
+            _message = "Enter a reason of 1–500 characters.";
             return;
         }
 
-        _pending = new PendingClassification(_companyId, _scopeId, evidence.JournalLineId, category, reason, Guid.NewGuid());
+        LedgerCashCategory? category = null;
+        if (kind != DecisionKind.Withdraw)
+        {
+            if (!Enum.TryParse<LedgerCashCategory>(_category, out var parsed) || !Enum.IsDefined(parsed) ||
+                parsed == evidence.Category)
+            {
+                _message = "Choose a new category.";
+                return;
+            }
+            category = parsed;
+        }
+
+        _pending = new PendingDecision(_companyId, _scopeId, evidence.JournalLineId, kind,
+            evidence.CurrentDecisionId, evidence.Category, category, reason, Guid.NewGuid());
         _message = null;
         _reason = "";
         _category = "";
     }
+
+    private static string ConfirmationTitle(DecisionKind kind) => kind switch
+    {
+        DecisionKind.Correct => "Confirm correction",
+        DecisionKind.Withdraw => "Confirm withdrawal",
+        _ => "Confirm first classification"
+    };
+
+    private string ConfirmationButton(DecisionKind kind) => (_submitUncertain, kind) switch
+    {
+        (true, DecisionKind.Correct) => "Retry same correction",
+        (true, DecisionKind.Withdraw) => "Retry same withdrawal",
+        (true, _) => "Retry same classification",
+        (false, DecisionKind.First) => "Confirm classification",
+        _ => ConfirmationTitle(kind)
+    };
+
+    private static string ReceiptLabel(DecisionKind kind) => kind switch
+    {
+        DecisionKind.Correct => "Recorded correction",
+        DecisionKind.Withdraw => "Recorded withdrawal",
+        _ => "Recorded classification"
+    };
 
     private Task CancelAsync()
     {
@@ -324,12 +416,12 @@
                 return;
 
             long id = await Review.RecordAsync(user, pending.CompanyId, pending.ScopeId, pending.LineId,
-                pending.RequestId, expectedDecisionId: null, pending.Category, pending.Reason, token);
+                pending.RequestId, pending.ExpectedDecisionId, pending.Category, pending.Reason, token);
             if (Current())
             {
                 ClearDecision();
                 _evidence = null;
-                _receipt = (pending.LineId, id);
+                _receipt = (pending.LineId, id, pending.Kind);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -349,7 +441,7 @@
             if (Current())
             {
                 _submitUncertain = true;
-                _message = "The classification could not be confirmed. Retry the same submission, or cancel and refresh the evidence before starting over.";
+                _message = "The cash decision could not be confirmed. Retry the same submission, or cancel and refresh the evidence before starting over.";
             }
         }
         finally
@@ -363,6 +455,7 @@
     {
         _category = "";
         _reason = "";
+        _revisionKind = null;
         _pending = null;
         _receipt = null;
         _submitUncertain = false;
