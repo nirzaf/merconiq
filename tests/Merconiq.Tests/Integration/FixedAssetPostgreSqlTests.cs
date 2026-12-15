@@ -191,6 +191,17 @@ public sealed class FixedAssetPostgreSqlTests
         var foreignReader = new BankingFeedService(foreign, NullLogger<BankingFeedService>.Instance);
         (await foreignReader.ListDepreciationCandidatesAsync(setup.CompanyId, scopeId, from, through, 0, 5,
             CancellationToken.None)).Should().BeNull();
+        (await reader.FindDepreciationCandidateAsync(setup.CompanyId, scopeId, from, through, expense.Id,
+            CancellationToken.None)).Should().Be(page.Items.Single());
+        foreach (var ineligible in new[] { unverified.Id, counterLeg.Id })
+            (await reader.FindDepreciationCandidateAsync(setup.CompanyId, scopeId, from, through, ineligible,
+                CancellationToken.None)).Should().BeNull();
+        (await reader.FindDepreciationCandidateAsync(setup.CompanyId, scopeId, from, MonthEnd(1), expense.Id,
+            CancellationToken.None)).Should().BeNull();
+        (await reader.FindDepreciationCandidateAsync(otherCompany, scopeId, from, through, expense.Id,
+            CancellationToken.None)).Should().BeNull();
+        (await foreignReader.FindDepreciationCandidateAsync(setup.CompanyId, scopeId, from, through, expense.Id,
+            CancellationToken.None)).Should().BeNull();
         var oversizedPage = async () => await reader.ListDepreciationCandidatesAsync(
             setup.CompanyId, scopeId, from, through, 0, 51, CancellationToken.None);
         await oversizedPage.Should().ThrowAsync<ArgumentException>();

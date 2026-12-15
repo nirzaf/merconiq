@@ -308,30 +308,58 @@ public sealed class BankingFeedService(
             var scope = await FindPublishedCashScopeAsync(companyId, scopeRevisionId, cancellationToken);
             if (scope is null || fromDate < scope.EffectiveFrom || toDate > scope.EffectiveThrough)
                 return;
-            var scopedCash = CashLinesInScope(scope);
-            var rows = await (
-                from receipt in context.Set<FixedAssetDepreciationReceipt>().AsNoTracking()
-                join line in context.JournalLines.AsNoTracking() on
-                    new { receipt.JournalEntryId, receipt.CompanyId, receipt.TenantId }
-                    equals new { line.JournalEntryId, line.CompanyId, line.TenantId }
-                join account in context.ChartOfAccounts.AsNoTracking() on
-                    new { line.CompanyId, line.TenantId, Id = line.ChartOfAccountId }
-                    equals new { account.CompanyId, account.TenantId, account.Id }
-                where receipt.CompanyId == companyId && line.Id > afterLineId &&
-                    line.LineNumber == 1 && line.Debit > 0m && line.Credit == 0m &&
-                    account.AccountClass == AccountClass.Expense &&
-                    line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate &&
-                    line.JournalEntry.ReversalOfJournalEntryId == null &&
-                    !scopedCash.Any(cash => cash.JournalEntryId == receipt.JournalEntryId)
-                orderby line.Id
-                select new DepreciationCandidateChoice(line.Id, receipt.JournalEntryId, line.JournalEntry.PostingDate,
-                    line.ChartOfAccountId, line.Debit, receipt.FixedAssetId, receipt.PeriodIndex))
+            var rows = await DepreciationCandidatesInScope(scope, fromDate, toDate, afterLineId, null)
                 .Take(pageSize + 1).ToArrayAsync(cancellationToken);
             result = rows.Length <= pageSize
                 ? new DepreciationCandidatePage(rows, null)
                 : new DepreciationCandidatePage(rows[..pageSize], rows[pageSize - 1].LineId);
         }, cancellationToken);
         return result;
+    }
+
+    /// <summary>Revalidates one exact depreciation line using the same eligibility as discovery.
+    /// The result is evidence only, not an authorization or a durable decision.</summary>
+    public async Task<DepreciationCandidateChoice?> FindDepreciationCandidateAsync(int companyId, int scopeRevisionId,
+        DateOnly fromDate, DateOnly toDate, int lineId, CancellationToken cancellationToken = default)
+    {
+        if (companyId <= 0 || scopeRevisionId <= 0 || fromDate > toDate || lineId <= 0)
+            throw new ArgumentException("Supply a company, published scope, ordered dates and exact positive line ID.");
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("Cash review evidence requires PostgreSQL.");
+
+        DepreciationCandidateChoice? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var scope = await FindPublishedCashScopeAsync(companyId, scopeRevisionId, cancellationToken);
+            if (scope is null || fromDate < scope.EffectiveFrom || toDate > scope.EffectiveThrough)
+                return;
+            result = await DepreciationCandidatesInScope(scope, fromDate, toDate, 0, lineId)
+                .SingleOrDefaultAsync(cancellationToken);
+        }, cancellationToken);
+        return result;
+    }
+
+    private IQueryable<DepreciationCandidateChoice> DepreciationCandidatesInScope(
+        LedgerCashScope scope, DateOnly fromDate, DateOnly toDate, int afterLineId, int? exactLineId)
+    {
+        var scopedCash = CashLinesInScope(scope);
+        return from receipt in context.Set<FixedAssetDepreciationReceipt>().AsNoTracking()
+               join line in context.JournalLines.AsNoTracking() on
+                   new { receipt.JournalEntryId, receipt.CompanyId, receipt.TenantId }
+                   equals new { line.JournalEntryId, line.CompanyId, line.TenantId }
+               join account in context.ChartOfAccounts.AsNoTracking() on
+                   new { line.CompanyId, line.TenantId, Id = line.ChartOfAccountId }
+                   equals new { account.CompanyId, account.TenantId, Id = account.Id }
+               where receipt.CompanyId == scope.CompanyId && receipt.TenantId == scope.TenantId &&
+                   (exactLineId.HasValue ? line.Id == exactLineId.Value : line.Id > afterLineId) &&
+                   line.LineNumber == 1 && line.Debit > 0m && line.Credit == 0m &&
+                   account.AccountClass == AccountClass.Expense &&
+                   line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate &&
+                   line.JournalEntry.ReversalOfJournalEntryId == null &&
+                   !scopedCash.Any(cash => cash.JournalEntryId == receipt.JournalEntryId)
+               orderby line.Id
+               select new DepreciationCandidateChoice(line.Id, receipt.JournalEntryId, line.JournalEntry.PostingDate,
+                   line.ChartOfAccountId, line.Debit, receipt.FixedAssetId, receipt.PeriodIndex);
     }
 
     private void ValidateReviewedCashRead(int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff)
