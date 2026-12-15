@@ -79,8 +79,7 @@
 </MudGrid>
 
 @code {
-    private static readonly string[] Roles =
-        ["Admin", "Manager", "Staff", "Operator", "Buyer", "Accountant", "Cashier", "CompanyAdmin", "RestrictedAuditor"];
+    private static IReadOnlyList<string> Roles => TenantUserRoleSelection.EditableRoles;
     private readonly List<UserRow> _users = [];
     private string _newUserName = string.Empty;
     private string _newEmail = string.Empty;
@@ -111,7 +110,7 @@
         foreach (var user in users)
         {
             var roles = await UserManager.GetRolesAsync(user);
-            _users.Add(new UserRow(user, roles.FirstOrDefault() ?? "Staff"));
+            _users.Add(new UserRow(user, roles.FirstOrDefault(TenantUserRoleSelection.IsEditable) ?? "Staff"));
         }
     }
 
@@ -130,7 +129,7 @@
             return;
         }
 
-        if (!Roles.Contains(_newRole, StringComparer.Ordinal))
+        if (!TenantUserRoleSelection.IsEditable(_newRole))
         {
             Snackbar.Add("Select a valid role.", Severity.Error);
             return;
@@ -167,7 +166,7 @@
     private async Task SaveRole(UserRow row)
     {
         if (!await IsTenantAdministratorAsync() || row.User.Id == _currentUserId ||
-            !Roles.Contains(row.Role, StringComparer.Ordinal))
+            !TenantUserRoleSelection.IsEditable(row.Role))
         {
             return;
         }
@@ -198,8 +197,9 @@
                     throw new RoleMutationException();
                 }
 
-                var currentRoles = await UserManager.GetRolesAsync(currentUser);
-                EnsureSucceeded(await UserManager.RemoveFromRolesAsync(currentUser, currentRoles));
+                var currentRoles = TenantUserRoleSelection.CurrentEditableRoles(await UserManager.GetRolesAsync(currentUser));
+                if (currentRoles.Length > 0)
+                    EnsureSucceeded(await UserManager.RemoveFromRolesAsync(currentUser, currentRoles));
                 EnsureSucceeded(await UserManager.AddToRoleAsync(currentUser, row.Role));
                 EnsureSucceeded(await UserManager.UpdateSecurityStampAsync(currentUser));
             });

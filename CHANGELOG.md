@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Editing a user’s standard tenant role no longer removes separately managed review roles. The generic editor cannot assign those review roles.
+
 - Prevent new corrections and withdrawals on older unkeyed cash decision histories that the reviewed report cannot use. Exact retries of recorded requests still return the existing decision.
 
 ### Added
