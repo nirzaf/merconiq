@@ -221,9 +221,23 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
             null, LedgerCashCategory.Operating, "Approved original");
         // A pre-writer row or any chain descended from it cannot supply approval evidence.
         var legacy = await Add(f, f.SecondExternal, LedgerCashCategory.Operating);
-        await writer.RecordAsync(principal, f.Company, f.Scope, f.SecondExternal, Guid.NewGuid(),
-            legacy.Id, LedgerCashCategory.Financing, "Reviewed successor of untrusted history");
+        // Reproduce an already-persisted mixed history without using the now-guarded writer.
         await using var data = fixture.CreateContext(f.Tenant);
+        var legacySuccessor = new LedgerCashDecision
+        {
+            TenantId = f.Tenant, CompanyId = f.Company, LedgerCashScopeId = f.Scope,
+            JournalLineId = f.SecondExternal, SupersedesDecisionId = legacy.Id,
+            RequestId = Guid.NewGuid(), Category = LedgerCashCategory.Financing,
+            ActorId = principal.FindFirst(WriterOptions.Value.ClaimsIdentity.UserIdClaimType)!.Value,
+            Reason = "Previously recorded successor of untrusted history"
+        };
+        data.LedgerCashDecisions.Add(legacySuccessor);
+        await data.SaveChangesAsAsync("fixture");
+        Assert.Equal(legacySuccessor.Id, await writer.RecordAsync(principal, f.Company, f.Scope,
+            f.SecondExternal, legacySuccessor.RequestId!.Value, legacy.Id, LedgerCashCategory.Financing,
+            legacySuccessor.Reason));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.RecordAsync(principal, f.Company, f.Scope,
+            f.SecondExternal, Guid.NewGuid(), legacySuccessor.Id, null, "New withdrawal on mixed history"));
         var originalTime = await data.LedgerCashDecisions.Where(decision => decision.Id == original)
             .Select(decision => decision.RecordedAt).SingleAsync();
         var future = DateTimeOffset.UtcNow.AddMinutes(5);
@@ -261,6 +275,29 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         var foreignReader = new BankingFeedService(otherTenant, NullLogger<BankingFeedService>.Instance);
         await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
             foreignReader.ReadReviewedLedgerCashAsync(f.Company, From, Through, future));
+    }
+
+    [PostgreSqlFact]
+    public async Task WriterDoesNotAppendNewDecisionsToLegacyHistory()
+    {
+        var f = await Seed();
+        var principal = await SeedClassifier(f);
+        await Add(f, f.External, LedgerCashCategory.Operating);
+        await using var db = fixture.CreateContext(f.Tenant);
+        var original = await db.LedgerCashDecisions.AsNoTracking().SingleAsync();
+        await using var provider = WriterProvider();
+        var reviewer = Writer(provider, f.Tenant);
+
+        foreach (LedgerCashCategory? category in new LedgerCashCategory?[] { LedgerCashCategory.Financing, null })
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                reviewer.RecordAsync(principal, f.Company, f.Scope, f.External, Guid.NewGuid(),
+                    original.Id, category, "Synthetic review"));
+            Assert.Equal("Legacy cash decision history is read-only.", error.Message);
+        }
+
+        Assert.Equal(original.Id, (await db.LedgerCashDecisions.AsNoTracking().SingleAsync()).Id);
+        Assert.False(await db.AuditLogs.AnyAsync(log => log.Action == CashDecisionService.AuditAction));
     }
 
     [PostgreSqlFact]

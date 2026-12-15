@@ -65,6 +65,13 @@ internal sealed class CashDecisionService(
             var sequence = db.LedgerCashDecisions.AsNoTracking().Where(decision =>
                 decision.CompanyId == companyId && decision.LedgerCashScopeId == scopeId &&
                 decision.JournalLineId == journalLineId);
+            // Legacy histories are intentionally excluded from reviewed reports. Do not append a
+            // new decision that would appear saved but remain excluded. Check under the line lock,
+            // after exact replay so existing successful request IDs remain idempotent.
+            if (await sequence.AnyAsync(
+                    decision => decision.RequestId == null || decision.RequestId == Guid.Empty, cancellationToken))
+                throw new InvalidOperationException("Legacy cash decision history is read-only.");
+
             long? leaf = await sequence.Where(decision =>
                     !sequence.Any(successor => successor.SupersedesDecisionId == decision.Id))
                 .Select(decision => (long?)decision.Id).SingleOrDefaultAsync(cancellationToken);

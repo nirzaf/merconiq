@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevent new corrections and withdrawals on older unkeyed cash decision histories that the reviewed report cannot use. Exact retries of recorded requests still return the existing decision.
+
 ### Added
 
 - Internal cash-line review preview requires the stored classifier role and an active company approval grant before and after the evidence read. No customer-facing interface is added.
