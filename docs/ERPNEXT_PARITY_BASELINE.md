@@ -134,3 +134,9 @@ workspace cannot overwrite it. A withdrawal leaves the posted cash amount
 unchanged and unclassified in the reviewed report. Legacy histories, internal
 transfers, and already withdrawn lines remain read-only in this workspace.
 Role provisioning, indirect reporting and the legacy report are unchanged.
+
+
+The Reviewed cash flow screen accepts an optional explicit UTC cutoff for the
+recorded decisions. A blank value uses the current time. Invalid or future
+timestamps are refused. A historical cutoff changes the selected review facts,
+not the posted ledger, cash scope membership, or reconciled balances.

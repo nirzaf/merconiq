@@ -38,6 +38,14 @@ else if (_companies.Count > 0)
             <label for="cash-to">Through date</label>
             <input id="cash-to" type="date" @bind="_through" @bind:after="ClearReport" disabled="@(!_interactive || _loadingReport)" required />
         </div>
+        <div>
+            <label for="cash-review-cutoff">Review cutoff (UTC, optional)</label>
+            <input id="cash-review-cutoff" type="text" maxlength="19" placeholder="YYYY-MM-DD HH:MM:SS"
+                   aria-describedby="cash-review-cutoff-help" @bind="_cutoffText" @bind:after="ClearReport"
+                   disabled="@(!_interactive || _loadingReport)" />
+            <small id="cash-review-cutoff-help">Enter a UTC date and time, or leave blank for the latest reviews.
+                This does not change which ledger postings are included.</small>
+        </div>
         <button type="submit" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary"
                 disabled="@(!_interactive || _loadingReport || _companyId == 0)">Load report</button>
     </form>
@@ -98,6 +106,7 @@ else if (_message is null)
     private int _companyId;
     private DateOnly? _from;
     private DateOnly? _through;
+    private string? _cutoffText;
     private ReviewedLedgerCashSnapshot? _report;
     private Company? _reportedCompany;
     private string? _message;
@@ -158,6 +167,17 @@ else if (_message is null)
             return;
         }
 
+        var now = DateTimeOffset.UtcNow;
+        var cutoff = now;
+        if (!string.IsNullOrWhiteSpace(_cutoffText) &&
+            (!DateTimeOffset.TryParseExact(_cutoffText.Trim(), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out cutoff)
+             || cutoff == default || cutoff > now))
+        {
+            _message = "Enter a valid UTC review cutoff in YYYY-MM-DD HH:MM:SS format, not in the future.";
+            return;
+        }
+
         var company = _companies.SingleOrDefault(c => c.Id == _companyId);
         if (company is null)
             return;
@@ -178,7 +198,7 @@ else if (_message is null)
             }
 
             var snapshot = await services.GetRequiredService<BankingFeedService>()
-                .ReadReviewedLedgerCashAsync(company.Id, from, through, DateTimeOffset.UtcNow, cancellation);
+                .ReadReviewedLedgerCashAsync(company.Id, from, through, cutoff, cancellation);
             if (!_disposed && !await authorization.CanAccessCompanyAsync(user, company.Id, CompanyCapability.View))
             {
                 if (!_disposed)
