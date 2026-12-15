@@ -278,6 +278,100 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
     }
 
     [PostgreSqlFact]
+    public async Task ReviewedComparisonUsesTheSameSnapshotAndCutoffAcrossBothPeriods()
+    {
+        var f = await Seed();
+        var nextFrom = Through.AddDays(1);
+        var laterScope = await PublishLaterScope(f, nextFrom, f.Till, f.Bank);
+        var principal = await SeedClassifier(f);
+        await using var provider = WriterProvider();
+        var writer = Writer(provider, f.Tenant);
+        var earlierDecision = await writer.RecordAsync(principal, f.Company, f.Scope, f.External, Guid.NewGuid(),
+            null, LedgerCashCategory.Operating, "Earlier period approval");
+        await using var data = fixture.CreateContext(f.Tenant);
+        var earlierCutoff = await data.LedgerCashDecisions.Where(decision => decision.Id == earlierDecision)
+            .Select(decision => decision.RecordedAt).SingleAsync();
+        var futureCutoff = DateTimeOffset.UtcNow.AddMinutes(5).ToOffset(TimeSpan.FromHours(3));
+        var publishDuringRead = new AfterScopeRead(async () =>
+        {
+            await writer.RecordAsync(principal, f.Company, laterScope, f.Later, Guid.NewGuid(),
+                null, LedgerCashCategory.Financing, "Later period approval");
+        });
+        await using var snapshotContext = fixture.CreateContext(f.Tenant, null, publishDuringRead);
+        var reader = new BankingFeedService(snapshotContext, NullLogger<BankingFeedService>.Instance);
+
+        var comparison = await reader.ReadReviewedLedgerCashComparisonAsync(
+            f.Company, From, Through, nextFrom, nextFrom, futureCutoff);
+        Assert.Equal(1, publishDuringRead.Invocations);
+        Assert.Equal(f.Scope, comparison.Earlier.ScopeRevisionId);
+        Assert.Equal(laterScope, comparison.Later.ScopeRevisionId);
+        Assert.Equal(futureCutoff.ToUniversalTime(), comparison.Earlier.ReviewCutoff);
+        Assert.Equal(TimeSpan.Zero, comparison.Later.ReviewCutoff.Offset);
+        Assert.Equal(comparison.Earlier.ReviewCutoff, comparison.Later.ReviewCutoff);
+        Assert.Equal(10m, comparison.Earlier.Classifications.Operating.Receipts);
+        Assert.Equal(10m, comparison.Later.Classifications.Unclassified.Receipts);
+        Assert.Equal(0m, comparison.Later.Classifications.Financing.Receipts);
+        Assert.Equal(20m, comparison.Earlier.Classifications.Reconciliation.ClosingBalance);
+        Assert.Equal(20m, comparison.Later.Classifications.Reconciliation.OpeningBalance);
+        Assert.Equal(30m, comparison.Later.Classifications.Reconciliation.ClosingBalance);
+
+        var refreshed = await reader.ReadReviewedLedgerCashComparisonAsync(
+            f.Company, From, Through, nextFrom, nextFrom, futureCutoff);
+        Assert.Equal(10m, refreshed.Later.Classifications.Financing.Receipts);
+        Assert.Equal(0m, refreshed.Later.Classifications.Unclassified.Receipts);
+        var historical = await reader.ReadReviewedLedgerCashComparisonAsync(
+            f.Company, From, Through, nextFrom, nextFrom, earlierCutoff);
+        Assert.Equal(10m, historical.Earlier.Classifications.Operating.Receipts);
+        Assert.Equal(10m, historical.Later.Classifications.Unclassified.Receipts);
+        Assert.Equal(30m, historical.Later.Classifications.Reconciliation.ClosingBalance);
+    }
+
+    [PostgreSqlFact]
+    public async Task ReviewedComparisonRejectsMismatchedOrUnavailableScopesAndOverlappingPeriods()
+    {
+        var f = await Seed();
+        var nextFrom = Through.AddDays(1);
+        await PublishLaterScope(f, nextFrom, f.Bank);
+        await using var db = fixture.CreateContext(f.Tenant);
+        var reader = new BankingFeedService(db, NullLogger<BankingFeedService>.Instance);
+        var cutoff = DateTimeOffset.UtcNow;
+
+        await Assert.ThrowsAsync<ReviewedCashScopeMismatchException>(() =>
+            reader.ReadReviewedLedgerCashComparisonAsync(f.Company, From, Through, nextFrom, nextFrom, cutoff));
+        await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
+            reader.ReadReviewedLedgerCashComparisonAsync(f.Company, From, Through, nextFrom, nextFrom.AddDays(1), cutoff));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reader.ReadReviewedLedgerCashComparisonAsync(f.Company, From, Through, Through, nextFrom, cutoff));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reader.ReadReviewedLedgerCashComparisonAsync(f.Company, nextFrom, nextFrom, From, Through, cutoff));
+        await using var foreign = fixture.CreateContext($"other-{Guid.NewGuid():N}");
+        var foreignReader = new BankingFeedService(foreign, NullLogger<BankingFeedService>.Instance);
+        await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
+            foreignReader.ReadReviewedLedgerCashComparisonAsync(f.Company, From, Through, nextFrom, nextFrom, cutoff));
+    }
+
+    private async Task<int> PublishLaterScope(Fixture f, DateOnly date, params int[] accounts)
+    {
+        await using var db = fixture.CreateContext(f.Tenant);
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var scope = new LedgerCashScope
+        {
+            TenantId = f.Tenant, CompanyId = f.Company, EffectiveFrom = date, EffectiveThrough = date
+        };
+        db.Add(scope);
+        await db.SaveChangesAsync();
+        db.AddRange(accounts.Select(id => new LedgerCashScopeAccount
+        {
+            TenantId = f.Tenant, CompanyId = f.Company, LedgerCashScopeId = scope.Id, ChartOfAccountId = id
+        }));
+        await db.SaveChangesAsync();
+        scope.IsPublished = true;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return scope.Id;
+    }
+
+    [PostgreSqlFact]
     public async Task WriterDoesNotAppendNewDecisionsToLegacyHistory()
     {
         var f = await Seed();
