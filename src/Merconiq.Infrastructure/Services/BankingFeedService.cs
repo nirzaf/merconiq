@@ -259,6 +259,10 @@ public sealed class BankingFeedService(
                 join account in context.ChartOfAccounts.AsNoTracking()
                     on new { line.CompanyId, Id = line.ChartOfAccountId }
                     equals new { account.CompanyId, account.Id }
+                join origin in context.Set<FixedAssetDepreciationReceipt>().AsNoTracking()
+                    on new { line.JournalEntryId, line.CompanyId, line.TenantId }
+                    equals new { origin.JournalEntryId, origin.CompanyId, origin.TenantId } into origins
+                from origin in origins.DefaultIfEmpty()
                 where line.CompanyId == companyId && requested.Contains(line.Id)
                     && line.JournalEntry.CompanyId == companyId
                     && line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate
@@ -268,7 +272,14 @@ public sealed class BankingFeedService(
                 orderby line.Id
                 select new CashBridgeCandidateLine(line.Id, line.JournalEntryId, line.JournalEntry.PostingDate,
                     line.JournalEntry.ReversalOfJournalEntryId, line.ChartOfAccountId,
-                    account.AccountClass!.Value, line.Debit, line.Credit))
+                    account.AccountClass!.Value, line.Debit, line.Credit)
+                {
+                    DepreciationOrigin = origin != null && line.LineNumber == 1 &&
+                        line.JournalEntry.ReversalOfJournalEntryId == null &&
+                        account.AccountClass == AccountClass.Expense && line.Debit > 0m && line.Credit == 0m
+                        ? new CashBridgeDepreciationOrigin(origin.FixedAssetId, origin.PeriodIndex)
+                        : null
+                })
                 .ToArrayAsync(cancellationToken);
             if (candidates.Length != requested.Length)
                 throw new ArgumentException("A selected line is not eligible in this company, period and cash scope.",
@@ -541,7 +552,11 @@ public sealed record CashBridgeCandidateLine(int JournalLineId, int JournalEntry
     int? ReversalOfJournalEntryId, int AccountId, AccountClass CurrentAccountClass, decimal Debit, decimal Credit)
 {
     public decimal ProfitContribution => Credit - Debit;
+    public CashBridgeDepreciationOrigin? DepreciationOrigin { get; init; }
 }
+
+/// <summary>Recorded origin of the expense leg, not an approval or an adjustment.</summary>
+public sealed record CashBridgeDepreciationOrigin(int FixedAssetId, int PeriodIndex);
 
 public sealed record ReviewedCashBridgeEvidence(
     ReviewedCashAccrualBasis Basis, IReadOnlyList<CashBridgeCandidateLine> CandidateLines);

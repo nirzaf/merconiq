@@ -135,6 +135,49 @@ public sealed class FixedAssetPostgreSqlTests
         var receipt = await context.Set<FixedAssetDepreciationReceipt>().SingleAsync(CancellationToken.None);
         receipt.PeriodIndex.Should().Be(2);
         receipt.JournalEntryId.Should().Be(run.Postings[1].JournalEntryId);
+
+        var from = new DateOnly(Year(), 1, 1);
+        var through = MonthEnd(2);
+        await using (var tx = await context.Database.BeginTransactionAsync(CancellationToken.None))
+        {
+            var scope = new LedgerCashScope
+            {
+                TenantId = tenantId, CompanyId = setup.CompanyId, EffectiveFrom = from, EffectiveThrough = through
+            };
+            context.LedgerCashScopes.Add(scope);
+            await context.SaveChangesAsync(CancellationToken.None);
+            context.Add(new LedgerCashScopeAccount
+            {
+                LedgerCashScopeId = scope.Id, TenantId = tenantId, CompanyId = setup.CompanyId,
+                ChartOfAccountId = setup.Accounts["1000"]
+            });
+            await context.SaveChangesAsync(CancellationToken.None);
+            scope.IsPublished = true;
+            await context.SaveChangesAsync(CancellationToken.None);
+            await tx.CommitAsync(CancellationToken.None);
+        }
+
+        var unverified = (await JournalLinesAsync(tenantId, journal.JournalEntryId)).Single(line => line.LineNumber == 1);
+        var verified = await JournalLinesAsync(tenantId, receipt.JournalEntryId);
+        var expense = verified.Single(line => line.LineNumber == 1);
+        var counterLeg = verified.Single(line => line.LineNumber == 2);
+        var cutoff = DateTimeOffset.UtcNow;
+        var reader = new BankingFeedService(context, NullLogger<BankingFeedService>.Instance);
+        var result = await reader.ReadReviewedCashBridgeEvidenceAsync(setup.CompanyId, from, through, cutoff,
+            [unverified.Id, expense.Id], CancellationToken.None);
+        result.CandidateLines.Single(line => line.JournalLineId == unverified.Id).DepreciationOrigin.Should().BeNull();
+        result.CandidateLines.Single(line => line.JournalLineId == expense.Id).DepreciationOrigin
+            .Should().Be(new CashBridgeDepreciationOrigin(asset.Id, 2));
+        CashBridgePreview.Calculate(result, []).Adjustments.Should().BeEmpty();
+
+        // Even if a current chart reclassifies the counter-leg, it is not the posted expense leg.
+        var contra = await context.ChartOfAccounts.SingleAsync(account => account.Id == counterLeg.ChartOfAccountId,
+            CancellationToken.None);
+        contra.AccountClass = AccountClass.Income;
+        await context.SaveChangesAsync(CancellationToken.None);
+        var otherLegResult = await reader.ReadReviewedCashBridgeEvidenceAsync(setup.CompanyId, from, through, cutoff,
+            [counterLeg.Id], CancellationToken.None);
+        otherLegResult.CandidateLines.Single().DepreciationOrigin.Should().BeNull();
     }
 
     [PostgreSqlFact]
