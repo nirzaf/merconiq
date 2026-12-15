@@ -46,6 +46,26 @@ else if (_companies.Count > 0)
             <small id="cash-review-cutoff-help">Enter a UTC date and time, or leave blank for the latest reviews.
                 This does not change which ledger postings are included.</small>
         </div>
+        <div>
+            <label for="cash-compare">
+                <input id="cash-compare" type="checkbox" @bind="_compare" @bind:after="ClearReport"
+                       disabled="@(!_interactive || _loadingReport)" />
+                Compare with an earlier period
+            </label>
+        </div>
+        @if (_compare)
+        {
+            <div>
+                <label for="cash-earlier-from">Earlier period from</label>
+                <input id="cash-earlier-from" type="date" @bind="_earlierFrom" @bind:after="ClearReport"
+                       disabled="@(!_interactive || _loadingReport)" required />
+            </div>
+            <div>
+                <label for="cash-earlier-through">Earlier period through</label>
+                <input id="cash-earlier-through" type="date" @bind="_earlierThrough" @bind:after="ClearReport"
+                       disabled="@(!_interactive || _loadingReport)" required />
+            </div>
+        }
         <button type="submit" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary"
                 disabled="@(!_interactive || _loadingReport || _companyId == 0)">Load report</button>
     </form>
@@ -98,6 +118,37 @@ else if (_message is null)
     </section>
 }
 
+@if (_earlierReport is { } earlier && _report is { } later && _reportedCompany is { } compared)
+{
+    var prior = earlier.Classifications;
+    var current = later.Classifications;
+    <section aria-labelledby="cash-comparison" class="mt-6">
+        <h2 id="cash-comparison">Period comparison</h2>
+        <p>Earlier: @prior.Reconciliation.FromDate.ToString("d") to @prior.Reconciliation.ToDate.ToString("d")
+            (scope revision @earlier.ScopeRevisionId). Both periods use the same cash accounts and review cutoff.</p>
+        @if (!prior.IsFullyClassified || !current.IsFullyClassified)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">One or both periods include unclassified movements.</MudAlert>
+        }
+        <div class="cash-flow-table" role="region" aria-label="Period comparison breakdown" tabindex="0">
+            <table>
+                <caption>Cash flow comparison in @compared.BaseCurrency</caption>
+                <thead>
+                    <tr><th scope="col">Measure</th><th scope="col">Earlier period</th><th scope="col">Selected period</th>
+                        <th scope="col">Change (selected minus earlier)</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in ComparisonRows(prior, current))
+                    {
+                        <tr><th scope="row">@row.Label</th><td>@Amount(row.Earlier)</td><td>@Amount(row.Selected)</td>
+                            <td>@Amount(row.Selected - row.Earlier)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
 @code {
     [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
@@ -107,6 +158,10 @@ else if (_message is null)
     private DateOnly? _from;
     private DateOnly? _through;
     private string? _cutoffText;
+    private bool _compare;
+    private DateOnly? _earlierFrom;
+    private DateOnly? _earlierThrough;
+    private ReviewedLedgerCashSnapshot? _earlierReport;
     private ReviewedLedgerCashSnapshot? _report;
     private Company? _reportedCompany;
     private string? _message;
@@ -167,6 +222,16 @@ else if (_message is null)
             return;
         }
 
+        var compare = _compare;
+        var earlierFrom = _earlierFrom ?? default;
+        var earlierThrough = _earlierThrough ?? default;
+        if (compare && (earlierFrom == default || earlierThrough == default ||
+            earlierFrom > earlierThrough || earlierThrough >= from))
+        {
+            _message = "Choose a valid earlier period that ends before the selected period begins.";
+            return;
+        }
+
         var now = DateTimeOffset.UtcNow;
         var cutoff = now;
         if (!string.IsNullOrWhiteSpace(_cutoffText) &&
@@ -197,8 +262,11 @@ else if (_message is null)
                 return;
             }
 
-            var snapshot = await services.GetRequiredService<BankingFeedService>()
-                .ReadReviewedLedgerCashAsync(company.Id, from, through, cutoff, cancellation);
+            var reader = services.GetRequiredService<BankingFeedService>();
+            var comparison = compare ? await reader.ReadReviewedLedgerCashComparisonAsync(company.Id,
+                earlierFrom, earlierThrough, from, through, cutoff, cancellation) : null;
+            var snapshot = comparison?.Later ??
+                await reader.ReadReviewedLedgerCashAsync(company.Id, from, through, cutoff, cancellation);
             if (!_disposed && !await authorization.CanAccessCompanyAsync(user, company.Id, CompanyCapability.View))
             {
                 if (!_disposed)
@@ -210,12 +278,19 @@ else if (_message is null)
             {
                 _reportedCompany = company;
                 _report = snapshot;
+                _earlierReport = comparison?.Earlier;
             }
         }
         catch (ReviewedCashScopeUnavailableException)
         {
             if (!_disposed)
-                _message = "Choose dates covered by one published cash-account scope.";
+                _message = compare ? "Choose dates so each period is covered by a published cash-account scope."
+                    : "Choose dates covered by one published cash-account scope.";
+        }
+        catch (ReviewedCashScopeMismatchException)
+        {
+            if (!_disposed)
+                _message = "These periods use different cash accounts and cannot be compared.";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex)
@@ -241,6 +316,7 @@ else if (_message is null)
     private void ClearReport()
     {
         _report = null;
+        _earlierReport = null;
         _reportedCompany = null;
         _message = null;
     }
@@ -250,6 +326,19 @@ else if (_message is null)
     private static (string Label, LedgerCashGross Gross)[] Rows(LedgerCashClassificationResult result) =>
         [("Operating", result.Operating), ("Investing", result.Investing), ("Financing", result.Financing),
             ("Unclassified", result.Unclassified)];
+
+    private static IEnumerable<(string Label, decimal Earlier, decimal Selected)> ComparisonRows(
+        LedgerCashClassificationResult earlier, LedgerCashClassificationResult selected)
+    {
+        yield return ("Opening cash", earlier.Reconciliation.OpeningBalance, selected.Reconciliation.OpeningBalance);
+        foreach (var (prior, current) in Rows(earlier).Zip(Rows(selected)))
+        {
+            yield return ($"{prior.Label} receipts", prior.Gross.Receipts, current.Gross.Receipts);
+            yield return ($"{prior.Label} payments", prior.Gross.Payments, current.Gross.Payments);
+        }
+        yield return ("Net movement", earlier.Reconciliation.NetMovement, selected.Reconciliation.NetMovement);
+        yield return ("Closing cash", earlier.Reconciliation.ClosingBalance, selected.Reconciliation.ClosingBalance);
+    }
 
     public void Dispose()
     {
