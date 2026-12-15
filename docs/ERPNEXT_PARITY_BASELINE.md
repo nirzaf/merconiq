@@ -106,3 +106,9 @@ The existing report and browser workflow remain unchanged.
 For future reviewer workflows, `ReadCashLineReviewEvidenceAsync` reads one exact posted line in a published scope and distinguishes an internal transfer from an unreviewed, classified, withdrawn, or legacy-history line. This internal lookup does not grant access, expose review notes, or provide a review screen or command.
 
 The internal classifier preview checks the stored classifier role and exact-company approval grant before and after its evidence snapshot. A revocation observed after the read prevents evidence from being returned. This adds no reviewer screen, public endpoint, or role provisioning.
+
+Internal reviewer selection reads authorized companies and their sealed periods
+in bounded pages. Company choices use the same stored role and active company
+approval grant as the writer and exclude inactive companies or memberships.
+Period selection rechecks the company grant and excludes unpublished scopes.
+Neither listing grants access, changes report output, or adds a browser screen.

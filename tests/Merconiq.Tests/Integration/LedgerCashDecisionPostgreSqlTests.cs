@@ -301,6 +301,58 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
     }
 
     [PostgreSqlFact]
+    public async Task ClassifierCompanyChoicesRequireCurrentStoredGrantsAndUseBoundedCursor()
+    {
+        var f = await Seed();
+        var foreign = await Seed();
+        var principal = await SeedClassifier(f);
+        var claimOnly = await SeedClassifier(f, grantRole: false);
+        var names = WriterOptions.Value.ClaimsIdentity;
+        string actor = principal.FindFirst(names.UserIdClaimType)!.Value;
+        await using var db = fixture.CreateContext(f.Tenant);
+        var next = Company("NEXT");
+        var viewOnly = Company("VIEW");
+        var noGrant = Company("NO-GRANT");
+        var inactive = Company("INACTIVE", false);
+        db.AddRange(next, viewOnly, noGrant, inactive);
+        await db.SaveChangesAsAsync("fixture");
+        var nextGrant = Grant(next, CompanyCapability.Approve);
+        db.AddRange(nextGrant, Grant(viewOnly, CompanyCapability.View), Grant(inactive, CompanyCapability.Approve));
+        await db.SaveChangesAsAsync("fixture");
+
+        await using var provider = WriterProvider();
+        var reviewer = Writer(provider, f.Tenant);
+        var first = await reviewer.ListReviewCompaniesAsync(principal, pageSize: 1);
+        Assert.Equal(new CashDecisionService.CompanyChoice(f.Company, "CASH", "Cash Fixture"), Assert.Single(first.Items));
+        Assert.Equal(f.Company, first.NextAfterCompanyId);
+        var second = await reviewer.ListReviewCompaniesAsync(principal, first.NextAfterCompanyId!.Value, 1);
+        Assert.Equal(new CashDecisionService.CompanyChoice(next.Id, next.Code, next.LegalName), Assert.Single(second.Items));
+        Assert.Null(second.NextAfterCompanyId);
+        Assert.Empty((await reviewer.ListReviewCompaniesAsync(claimOnly)).Items);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            Writer(provider, foreign.Tenant).ListReviewCompaniesAsync(principal));
+        await Assert.ThrowsAsync<ArgumentException>(() => reviewer.ListReviewCompaniesAsync(principal, pageSize: 51));
+
+        nextGrant.IsActive = false;
+        await db.SaveChangesAsAsync("fixture");
+        Assert.Empty((await reviewer.ListReviewCompaniesAsync(principal, f.Company)).Items);
+        var user = await db.Users.SingleAsync(row => row.Id == actor);
+        user.LockoutEnabled = true;
+        user.LockoutEnd = DateTimeOffset.UtcNow.AddHours(1);
+        await db.SaveChangesAsAsync("fixture");
+        Assert.Empty((await reviewer.ListReviewCompaniesAsync(principal)).Items);
+        user.LockoutEnd = null;
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+        await db.SaveChangesAsAsync("fixture");
+        Assert.Empty((await reviewer.ListReviewCompaniesAsync(principal)).Items);
+
+        Company Company(string code, bool active = true) =>
+            new() { Code = code, LegalName = code, BaseCurrency = "USD", IsActive = active };
+        CompanyMembership Grant(Company company, CompanyCapability capabilities) =>
+            new() { CompanyId = company.Id, UserId = actor, Capabilities = capabilities, IsActive = true };
+    }
+
+    [PostgreSqlFact]
     public async Task ClassifierCanListOnlyPublishedCompanyScopesUsingBoundedCursor()
     {
         var f = await Seed();

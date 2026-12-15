@@ -133,6 +133,30 @@ internal sealed class CashDecisionService(
         return evidence;
     }
 
+    internal sealed record CompanyChoice(int Id, string Code, string LegalName);
+    internal sealed record CompanyChoicePage(IReadOnlyList<CompanyChoice> Items, int? NextAfterCompanyId);
+
+    public async Task<CompanyChoicePage> ListReviewCompaniesAsync(
+        ClaimsPrincipal principal, int afterCompanyId = 0, int pageSize = 25,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (afterCompanyId < 0 || pageSize is < 1 or > 50)
+            throw new ArgumentException("Supply a nonnegative cursor and a page size from 1 to 50.");
+
+        var (tenant, actor, securityStamp) = RequireBoundIdentity(principal);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = ResolveDatabase(scope.ServiceProvider, tenant);
+        // Fetch only companies with a current explicit approval grant; no tenant-wide fallback.
+        var rows = await ReadCurrentGrantsAsync(db, tenant, actor, securityStamp,
+            0, afterCompanyId, pageSize + 1, cancellationToken);
+        if (rows.Select(row => row.Id).Distinct().Count() != rows.Count)
+            throw new UnauthorizedAccessException("Ambiguous company approval grants.");
+        return rows.Count <= pageSize
+            ? new CompanyChoicePage(rows, null)
+            : new CompanyChoicePage(rows.GetRange(0, pageSize), rows[pageSize - 1].Id);
+    }
+
     internal sealed record ScopeChoice(int Id, DateOnly From, DateOnly Through);
     internal sealed record ScopeChoicePage(IReadOnlyList<ScopeChoice> Items, int? NextAfterScopeId);
 
@@ -194,8 +218,19 @@ internal sealed class CashDecisionService(
         InventoryDbContext db, string tenant, string actor, string securityStamp, int companyId,
         CancellationToken cancellationToken)
     {
-        var verified = await db.Database.SqlQuery<string>($"""
-            SELECT u."Id" AS "Value"
+        // Keep row locks until the encompassing write transaction commits.
+        var verified = await ReadCurrentGrantsAsync(db, tenant, actor, securityStamp,
+            companyId, 0, 2, cancellationToken);
+        if (verified.Count != 1)
+            throw new UnauthorizedAccessException("A dedicated classifier role and active company approval grant are required.");
+        return actor;
+    }
+
+    private static Task<List<CompanyChoice>> ReadCurrentGrantsAsync(
+        InventoryDbContext db, string tenant, string actor, string securityStamp, int companyId,
+        int afterCompanyId, int limit, CancellationToken cancellationToken) =>
+        db.Database.SqlQuery<CompanyChoice>($"""
+            SELECT c."Id", c."Code", c."LegalName"
             FROM "AspNetUsers" u
             JOIN "CompanyMemberships" gm ON gm."TenantId" = u."TenantId" AND gm."UserId" = u."Id"
             JOIN "Companies" c ON c."TenantId" = gm."TenantId" AND c."Id" = gm."CompanyId"
@@ -203,15 +238,14 @@ internal sealed class CashDecisionService(
             JOIN "AspNetRoles" r ON r."Id" = ur."RoleId"
             WHERE u."TenantId" = {tenant} AND u."Id" = {actor} AND u."SecurityStamp" = {securityStamp}
               AND (NOT u."LockoutEnabled" OR u."LockoutEnd" IS NULL OR u."LockoutEnd" <= CURRENT_TIMESTAMP)
-              AND c."Id" = {companyId} AND c."IsActive" AND gm."IsActive"
+              AND ({companyId} = 0 OR c."Id" = {companyId}) AND c."Id" > {afterCompanyId}
+              AND c."IsActive" AND gm."IsActive"
               AND (gm."Capabilities" & {(int)CompanyCapability.Approve}) = {(int)CompanyCapability.Approve}
               AND r."Name" = {ClassifierRole}
+            ORDER BY c."Id"
+            LIMIT {limit}
             FOR SHARE OF u, gm, c, ur, r
             """).ToListAsync(cancellationToken);
-        if (verified.Count != 1)
-            throw new UnauthorizedAccessException("A dedicated classifier role and active company approval grant are required.");
-        return verified[0];
-    }
 
     private static Task<LedgerCashDecision?> FindRequestAsync(
         InventoryDbContext db, int companyId, string actor, Guid requestId, CancellationToken cancellationToken) =>
