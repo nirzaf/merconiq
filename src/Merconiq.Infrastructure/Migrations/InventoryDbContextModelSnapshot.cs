@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261215114659_RecordFixedAssetDepreciationOrigin";
+        public override string LastMigrationId => "20261215141653_RecordLedgerDepreciationReviews";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -3927,6 +3927,82 @@ namespace Merconiq.Infrastructure.Migrations
                     b.HasIndex("ChartOfAccountId", "CompanyId", "TenantId");
 
                     b.ToTable("LedgerCashScopeAccounts");
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerDepreciationReview", b =>
+                {
+                    var id = b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<bool>("Approved")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("JournalEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("JournalLineId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LedgerCashScopeId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("clock_timestamp()");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("SupersedesReviewId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JournalEntryId");
+
+                    b.HasIndex("JournalLineId", "CompanyId", "TenantId");
+
+                    b.HasIndex("LedgerCashScopeId", "CompanyId", "TenantId");
+
+                    b.HasIndex("SupersedesReviewId", "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId");
+
+                    b.HasIndex(new[] { "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId" }, "UX_LedgerDepReview_Original")
+                        .IsUnique()
+                        .HasFilter("\"SupersedesReviewId\" IS NULL");
+
+                    b.HasIndex(new[] { "TenantId", "CompanyId", "ActorId", "RequestId" }, "UX_LedgerDepReview_Request")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "SupersedesReviewId" }, "UX_LedgerDepReview_Successor")
+                        .IsUnique()
+                        .HasFilter("\"SupersedesReviewId\" IS NOT NULL");
+
+                    b.ToTable("LedgerDepreciationReviews", t =>
+                        {
+                            t.HasCheckConstraint("CK_LedgerDepReview_Attribution", "length(btrim(\"ActorId\")) > 0 AND length(btrim(\"Reason\")) > 0 AND \"RequestId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
                 });
 
             modelBuilder.Entity("Merconiq.Core.Entities.Location", b =>
@@ -10009,6 +10085,35 @@ namespace Merconiq.Infrastructure.Migrations
                         .HasPrincipalKey("Id", "CompanyId", "TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.LedgerDepreciationReview", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.FixedAssetDepreciationReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.JournalLine", null)
+                        .WithMany()
+                        .HasForeignKey("JournalLineId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.LedgerCashScope", null)
+                        .WithMany()
+                        .HasForeignKey("LedgerCashScopeId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.LedgerDepreciationReview", null)
+                        .WithMany()
+                        .HasForeignKey("SupersedesReviewId", "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId")
+                        .HasPrincipalKey("Id", "TenantId", "CompanyId", "LedgerCashScopeId", "JournalLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Merconiq.Core.Entities.Location", b =>

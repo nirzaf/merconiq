@@ -207,6 +207,49 @@ public sealed class FixedAssetPostgreSqlTests
         await oversizedPage.Should().ThrowAsync<ArgumentException>();
 
 
+        var requestId = Guid.NewGuid();
+        var approved = await WriteReviewAsync(expense.Id, receipt.JournalEntryId, requestId: requestId);
+        approved.RecordedAt.Should().BeAfter(cutoff);
+        var revision = await WriteReviewAsync(expense.Id, receipt.JournalEntryId, previous: approved.Id);
+        revision.RecordedAt.Should().BeAfter(approved.RecordedAt);
+        revision.Approved.Should().BeFalse();
+        await AssertRefusedAsync(expense.Id, receipt.JournalEntryId, "23505");
+        await AssertRefusedAsync(expense.Id, receipt.JournalEntryId, "23505", approved.Id);
+        await AssertRefusedAsync(expense.Id, receipt.JournalEntryId, "23505", revision.Id, requestId);
+        await AssertRefusedAsync(counterLeg.Id, receipt.JournalEntryId, "23514");
+        await AssertRefusedAsync(unverified.Id, journal.JournalEntryId, "23514");
+        await AssertRefusedAsync(unverified.Id, receipt.JournalEntryId, "23514");
+        (await foreign.LedgerDepreciationReviews.AnyAsync(CancellationToken.None)).Should().BeFalse();
+
+        var history = context.LedgerDepreciationReviews.Where(row => row.JournalLineId == expense.Id);
+        (await history.CountAsync(CancellationToken.None)).Should().Be(2);
+        var removeReviews = async () => await history.ExecuteDeleteAsync(CancellationToken.None);
+        (await removeReviews.Should().ThrowAsync<Npgsql.PostgresException>()).Which.SqlState.Should().Be("55000");
+
+        async Task<LedgerDepreciationReview> WriteReviewAsync(int line, int journalId,
+            long? previous = null, Guid? requestId = null)
+        {
+            await using var writer = _fixture.CreateContext(tenantId);
+            var review = new LedgerDepreciationReview
+            {
+                TenantId = tenantId, CompanyId = setup.CompanyId, LedgerCashScopeId = scopeId,
+                JournalLineId = line, JournalEntryId = journalId, SupersedesReviewId = previous,
+                RequestId = requestId ?? Guid.NewGuid(), ActorId = Actor,
+                Reason = "Checked the exact depreciation debit", Approved = previous is null
+            };
+            writer.LedgerDepreciationReviews.Add(review);
+            await writer.SaveChangesAsync(CancellationToken.None);
+            return review;
+        }
+
+        async Task AssertRefusedAsync(int line, int journalId, string state,
+            long? previous = null, Guid? requestId = null)
+        {
+            var write = async () => await WriteReviewAsync(line, journalId, previous, requestId);
+            (await write.Should().ThrowAsync<DbUpdateException>()).Which.InnerException
+                .Should().BeOfType<Npgsql.PostgresException>().Which.SqlState.Should().Be(state);
+        }
+
         // Even if a current chart reclassifies the counter-leg, it is not the posted expense leg.
         var contra = await context.ChartOfAccounts.SingleAsync(account => account.Id == counterLeg.ChartOfAccountId,
             CancellationToken.None);

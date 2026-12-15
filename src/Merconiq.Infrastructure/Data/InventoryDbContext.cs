@@ -132,6 +132,7 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<JournalLine> JournalLines { get; set; } = null!;
 
     /// <summary>Company posting-policy role-to-account mappings.</summary>
+    public DbSet<LedgerDepreciationReview> LedgerDepreciationReviews { get; set; } = null!;
     public DbSet<LedgerCashDecision> LedgerCashDecisions { get; set; } = null!;
     public DbSet<LedgerCashScope> LedgerCashScopes { get; set; } = null!;
     public DbSet<LedgerCashScopeAccount> LedgerCashScopeAccounts { get; set; } = null!;
@@ -2231,6 +2232,40 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
                 .WithMany()
                 .HasForeignKey(line => new { line.CompanyId, line.TenantId })
                 .HasPrincipalKey(company => new { company.Id, company.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LedgerDepreciationReview>(entity =>
+        {
+            entity.HasQueryFilter(review => review.TenantId == CurrentTenantId);
+            entity.Property(review => review.TenantId).HasMaxLength(64).IsRequired();
+            entity.Property(review => review.ActorId).HasMaxLength(450).IsRequired();
+            entity.Property(review => review.Reason).HasMaxLength(500).IsRequired();
+            entity.Property(review => review.RecordedAt).HasDefaultValueSql("clock_timestamp()");
+            entity.ToTable(table => table.HasCheckConstraint("CK_LedgerDepReview_Attribution",
+                """length(btrim("ActorId")) > 0 AND length(btrim("Reason")) > 0 AND "RequestId" <> '00000000-0000-0000-0000-000000000000'::uuid"""));
+            entity.HasIndex(review => new { review.TenantId, review.CompanyId, review.LedgerCashScopeId,
+                review.JournalLineId }, "UX_LedgerDepReview_Original")
+                .IsUnique().HasFilter("\"SupersedesReviewId\" IS NULL");
+            entity.HasIndex(review => new { review.TenantId, review.CompanyId, review.ActorId, review.RequestId },
+                "UX_LedgerDepReview_Request").IsUnique();
+            entity.HasIndex(review => review.SupersedesReviewId, "UX_LedgerDepReview_Successor")
+                .IsUnique().HasFilter("\"SupersedesReviewId\" IS NOT NULL");
+            entity.HasOne<LedgerCashScope>().WithMany()
+                .HasForeignKey(review => new { review.LedgerCashScopeId, review.CompanyId, review.TenantId })
+                .HasPrincipalKey(scope => new { scope.Id, scope.CompanyId, scope.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<JournalLine>().WithMany()
+                .HasForeignKey(review => new { review.JournalLineId, review.CompanyId, review.TenantId })
+                .HasPrincipalKey(line => new { line.Id, line.CompanyId, line.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<FixedAssetDepreciationReceipt>().WithMany()
+                .HasForeignKey(review => review.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<LedgerDepreciationReview>().WithMany()
+                .HasForeignKey(review => new { review.SupersedesReviewId, review.TenantId, review.CompanyId,
+                    review.LedgerCashScopeId, review.JournalLineId })
+                .HasPrincipalKey(review => new { review.Id, review.TenantId, review.CompanyId,
+                    review.LedgerCashScopeId, review.JournalLineId })
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
