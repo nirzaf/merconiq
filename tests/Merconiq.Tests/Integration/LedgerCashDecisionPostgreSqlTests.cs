@@ -452,6 +452,56 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
     }
 
     [PostgreSqlFact]
+    public async Task ClassifierCanPagePostedCashLinesWithoutExpandingTheSealedScope()
+    {
+        var f = await Seed();
+        var other = await Seed();
+        var principal = await SeedClassifier(f);
+        var claimOnly = await SeedClassifier(f, grantRole: false);
+        await using var provider = WriterProvider();
+        var reviewer = Writer(provider, f.Tenant);
+        var first = Assert.IsType<CashLineChoicePage>(
+            await reviewer.ListReviewLinesAsync(principal, f.Company, f.Scope, pageSize: 2));
+        Assert.Equal(new[] { f.External, f.SecondExternal }.Order(), first.Items.Select(line => line.Id));
+        Assert.Equal(first.Items[^1].Id, first.NextAfterLineId);
+        var second = Assert.IsType<CashLineChoicePage>(
+            await reviewer.ListReviewLinesAsync(principal, f.Company, f.Scope, first.NextAfterLineId!.Value, 2));
+        Assert.Equal(2, second.Items.Count);
+        Assert.Null(second.NextAfterLineId);
+        Assert.Contains(second.Items, line => line.Id == f.Internal && line.Debit == 10m && line.Credit == 0m);
+        Assert.Contains(second.Items, line => line.AccountId == f.Till && line.Debit == 0m && line.Credit == 10m);
+        Assert.DoesNotContain(first.Items.Concat(second.Items), line => line.Id == f.NonCash || line.Id == f.Later);
+        Assert.Equal(CashLineReviewState.InternalTransfer,
+            (await reviewer.PreviewAsync(principal, f.Company, f.Scope, f.Internal))!.State);
+        Assert.Null(await reviewer.ListReviewLinesAsync(principal, f.Company, other.Scope));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            reviewer.ListReviewLinesAsync(principal, other.Company, other.Scope));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            reviewer.ListReviewLinesAsync(claimOnly, f.Company, f.Scope));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reviewer.ListReviewLinesAsync(principal, f.Company, f.Scope, pageSize: 51));
+    }
+
+    [PostgreSqlFact]
+    public async Task ClassifierLineListDoesNotReturnRowsAfterGrantRevokedDuringRead()
+    {
+        var f = await Seed();
+        var principal = await SeedClassifier(f);
+        var actor = principal.FindFirst(WriterOptions.Value.ClaimsIdentity.UserIdClaimType)!.Value;
+        var hook = new AfterScopeRead(async () =>
+        {
+            await using var db = fixture.CreateContext(f.Tenant);
+            var membership = await db.CompanyMemberships.SingleAsync(m => m.UserId == actor);
+            membership.IsActive = false;
+            await db.SaveChangesAsAsync("fixture");
+        });
+        await using var provider = WriterProvider(hook);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            Writer(provider, f.Tenant).ListReviewLinesAsync(principal, f.Company, f.Scope));
+        Assert.Equal(1, hook.Invocations);
+    }
+
+    [PostgreSqlFact]
     public async Task ExactCashLineLookupDistinguishesTransferIneligibleAndLegacyEvidence()
     {
         var f = await Seed();

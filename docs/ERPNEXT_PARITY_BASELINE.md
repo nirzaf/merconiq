@@ -112,3 +112,9 @@ in bounded pages. Company choices use the same stored role and active company
 approval grant as the writer and exclude inactive companies or memberships.
 Period selection rechecks the company grant and excludes unpublished scopes.
 Neither listing grants access, changes report output, or adds a browser screen.
+
+Internal cash-line selection returns bounded pages of posted debit and credit
+lines in the selected sealed cash scope and period. It rechecks the company
+grant before returning the page. A listed line is evidence only: use the exact
+line preview to distinguish an internal transfer or legacy history before
+considering any decision. This does not add a public API or review screen.

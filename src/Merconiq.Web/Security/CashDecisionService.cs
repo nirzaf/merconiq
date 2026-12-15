@@ -133,6 +133,25 @@ internal sealed class CashDecisionService(
         return evidence;
     }
 
+    public async Task<CashLineChoicePage?> ListReviewLinesAsync(
+        ClaimsPrincipal principal, int companyId, int scopeId, int afterLineId = 0, int pageSize = 25,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (companyId <= 0 || scopeId <= 0 || afterLineId < 0 || pageSize is < 1 or > 50)
+            throw new ArgumentException("Supply a company, published scope, nonnegative cursor, and page size from 1 to 50.");
+
+        var (tenant, actor, securityStamp) = RequireBoundIdentity(principal);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = ResolveDatabase(scope.ServiceProvider, tenant);
+        await RequireCurrentGrantAsync(db, tenant, actor, securityStamp, companyId, cancellationToken);
+        var banking = new BankingFeedService(db,
+            scope.ServiceProvider.GetRequiredService<ILogger<BankingFeedService>>());
+        var choices = await banking.ListCashLineChoicesAsync(companyId, scopeId, afterLineId, pageSize, cancellationToken);
+        await RequireCurrentGrantAsync(db, tenant, actor, securityStamp, companyId, cancellationToken);
+        return choices;
+    }
+
     internal sealed record CompanyChoice(int Id, string Code, string LegalName);
     internal sealed record CompanyChoicePage(IReadOnlyList<CompanyChoice> Items, int? NextAfterCompanyId);
 

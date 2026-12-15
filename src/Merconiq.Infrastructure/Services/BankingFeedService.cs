@@ -232,6 +232,34 @@ public sealed class BankingFeedService(
     /// Reads one posted cash line and its current review state from a published company scope.
     /// This data-layer method does not authorize the caller, expose review notes, or write a decision.
     /// </summary>
+    public async Task<CashLineChoicePage?> ListCashLineChoicesAsync(
+        int companyId, int scopeRevisionId, int afterLineId, int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (companyId <= 0 || scopeRevisionId <= 0 || afterLineId < 0 || pageSize is < 1 or > 50)
+            throw new ArgumentException("Supply a company, published scope, nonnegative cursor, and page size from 1 to 50.");
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("Cash review evidence requires PostgreSQL.");
+
+        CashLineChoicePage? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var scope = await FindPublishedCashScopeAsync(companyId, scopeRevisionId, cancellationToken);
+            if (scope is null)
+                return;
+
+            var rows = await CashLinesInScope(scope).Where(line => line.Id > afterLineId)
+                .OrderBy(line => line.Id).Take(pageSize + 1)
+                .Select(line => new CashLineChoice(line.Id, line.JournalEntryId, line.JournalEntry.PostingDate,
+                    line.ChartOfAccountId, line.Debit, line.Credit))
+                .ToArrayAsync(cancellationToken);
+            result = rows.Length <= pageSize
+                ? new CashLineChoicePage(rows, null)
+                : new CashLineChoicePage(rows[..pageSize], rows[pageSize - 1].Id);
+        }, cancellationToken);
+        return result;
+    }
+
     public async Task<CashLineReviewEvidence?> ReadCashLineReviewEvidenceAsync(
         int companyId, int scopeRevisionId, int journalLineId, CancellationToken cancellationToken = default)
     {
@@ -243,18 +271,11 @@ public sealed class BankingFeedService(
         CashLineReviewEvidence? result = null;
         await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
         {
-            var scope = await context.LedgerCashScopes.AsNoTracking().SingleOrDefaultAsync(scope =>
-                scope.Id == scopeRevisionId && scope.CompanyId == companyId && scope.IsPublished, cancellationToken);
+            var scope = await FindPublishedCashScopeAsync(companyId, scopeRevisionId, cancellationToken);
             if (scope is null)
                 return;
 
-            var accounts = context.LedgerCashScopeAccounts.AsNoTracking()
-                .Where(account => account.CompanyId == companyId && account.LedgerCashScopeId == scopeRevisionId)
-                .Select(account => account.ChartOfAccountId);
-            var cashLines = context.JournalLines.AsNoTracking().Where(line =>
-                line.CompanyId == companyId && line.JournalEntry.CompanyId == companyId &&
-                line.JournalEntry.PostingDate >= scope.EffectiveFrom && line.JournalEntry.PostingDate <= scope.EffectiveThrough &&
-                accounts.Contains(line.ChartOfAccountId));
+            var cashLines = CashLinesInScope(scope);
             var evidence = await cashLines.Where(line => line.Id == journalLineId)
                 .Select(line => new
                 {
@@ -317,6 +338,22 @@ public sealed class BankingFeedService(
             };
         }, cancellationToken);
         return result;
+    }
+
+    private Task<LedgerCashScope?> FindPublishedCashScopeAsync(
+        int companyId, int scopeRevisionId, CancellationToken cancellationToken) =>
+        context.LedgerCashScopes.AsNoTracking().SingleOrDefaultAsync(scope =>
+            scope.Id == scopeRevisionId && scope.CompanyId == companyId && scope.IsPublished, cancellationToken);
+
+    private IQueryable<JournalLine> CashLinesInScope(LedgerCashScope scope)
+    {
+        var accounts = context.LedgerCashScopeAccounts.AsNoTracking()
+            .Where(account => account.CompanyId == scope.CompanyId && account.LedgerCashScopeId == scope.Id)
+            .Select(account => account.ChartOfAccountId);
+        return context.JournalLines.AsNoTracking().Where(line =>
+            line.CompanyId == scope.CompanyId && line.JournalEntry.CompanyId == scope.CompanyId &&
+            line.JournalEntry.PostingDate >= scope.EffectiveFrom && line.JournalEntry.PostingDate <= scope.EffectiveThrough &&
+            accounts.Contains(line.ChartOfAccountId));
     }
 
     private static int[] ValidateCashScope(
@@ -408,3 +445,10 @@ public sealed record CashLineReviewEvidence(
     int CompanyId, int ScopeRevisionId, int JournalLineId, int JournalEntryId, DateOnly PostingDate,
     int? ReversalOfJournalEntryId, int AccountId, decimal Debit, decimal Credit,
     CashLineReviewState State, LedgerCashCategory? Category, long? CurrentDecisionId);
+
+
+/// <summary>One posted line in a sealed cash scope. Listing does not establish eligibility to write a decision.</summary>
+public sealed record CashLineChoice(int Id, int JournalEntryId, DateOnly PostingDate,
+    int AccountId, decimal Debit, decimal Credit);
+
+public sealed record CashLineChoicePage(IReadOnlyList<CashLineChoice> Items, int? NextAfterLineId);
