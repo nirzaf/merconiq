@@ -368,9 +368,9 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         var payable = Account("2250", AccountClass.Liability);
         data.AddRange(receivable, income, expense, payable);
         await data.SaveChangesAsync();
-        Post(data, "sale-on-account", From, receivable, income, 40m);
-        Post(data, "expense-on-account", Through, expense, payable, 5m);
-        Post(data, "later-sale-on-account", Through.AddDays(1), receivable, income, 90m);
+        var sale = Post(data, "sale-on-account", From, receivable, income, 40m);
+        var accruedExpense = Post(data, "expense-on-account", Through, expense, payable, 5m);
+        var laterSale = Post(data, "later-sale-on-account", Through.AddDays(1), receivable, income, 90m);
         await data.SaveChangesAsync();
 
         var concurrentAccrual = new AfterScopeRead(async () =>
@@ -397,7 +397,36 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         Assert.Equal(55m, refreshed.ProfitAndLoss.NetProfit);
         Assert.Equal(20m, refreshed.Reviewed.Classifications.Reconciliation.ClosingBalance);
 
-        void Post(InventoryDbContext target, string source, DateOnly date, ChartOfAccount debit, ChartOfAccount credit, decimal amount)
+        var saleIncome = sale.Lines.Single(line => line.ChartOfAccountId == income.Id).Id;
+        var expenseLine = accruedExpense.Lines.Single(line => line.ChartOfAccountId == expense.Id).Id;
+        var laterIncome = laterSale.Lines.Single(line => line.ChartOfAccountId == income.Id).Id;
+        var cutoff = DateTimeOffset.UtcNow.AddMinutes(5);
+        var bridge = await reader.ReadReviewedCashBridgeEvidenceAsync(f.Company, From, Through, cutoff,
+            [expenseLine, saleIncome]);
+        Assert.Equal(55m, bridge.Basis.ProfitAndLoss.NetProfit);
+        Assert.Equal(20m, bridge.Basis.Reviewed.Classifications.Reconciliation.ClosingBalance);
+        Assert.Equal(2, bridge.CandidateLines.Count);
+        Assert.Equal(40m, bridge.CandidateLines.Single(row => row.JournalLineId == saleIncome).ProfitContribution);
+        Assert.Equal(-5m, bridge.CandidateLines.Single(row => row.JournalLineId == expenseLine).ProfitContribution);
+
+        var cash = await data.ChartOfAccounts.SingleAsync(account => account.Id == f.Bank);
+        var cashExpense = Post(data, "expense-paid-immediately", Through, expense, cash, 7m);
+        await data.SaveChangesAsync();
+        var cashExpenseId = cashExpense.Lines.Single(line => line.ChartOfAccountId == expense.Id).Id;
+        foreach (var refused in new[] { Array.Empty<int>(), [expenseLine, expenseLine], [expenseLine, laterIncome],
+            [saleIncome, f.NonCash], [cashExpenseId], [int.MaxValue] })
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                reader.ReadReviewedCashBridgeEvidenceAsync(f.Company, From, Through, cutoff, refused));
+
+        var otherFirm = await Seed(tenantOverride: f.Tenant, companyCode: "OTHER");
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            reader.ReadReviewedCashBridgeEvidenceAsync(otherFirm.Company, From, Through, cutoff, [expenseLine]));
+        await using var outsider = fixture.CreateContext($"outside-{Guid.NewGuid():N}");
+        var outsideReader = new BankingFeedService(outsider, NullLogger<BankingFeedService>.Instance);
+        await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
+            outsideReader.ReadReviewedCashBridgeEvidenceAsync(f.Company, From, Through, cutoff, [expenseLine]));
+
+        JournalEntry Post(InventoryDbContext target, string source, DateOnly date, ChartOfAccount debit, ChartOfAccount credit, decimal amount)
         {
             var journal = new JournalEntry
             {
@@ -409,6 +438,7 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
             journal.Lines.Add(Line(debit, 1, amount, 0m));
             journal.Lines.Add(Line(credit, 2, 0m, amount));
             target.Add(journal);
+            return journal;
         }
         JournalLine Line(ChartOfAccount account, int number, decimal debit, decimal credit) => new()
         {
@@ -924,11 +954,11 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         Assert.Equal(state, pg.SqlState);
     }
 
-    private async Task<Fixture> Seed(Func<string, InventoryDbContext>? create = null, string? tenantOverride = null)
+    private async Task<Fixture> Seed(Func<string, InventoryDbContext>? create = null, string? tenantOverride = null, string companyCode = "CASH")
     {
         string tenant = tenantOverride ?? $"cash-decision-{Guid.NewGuid():N}";
         await using var db = create is null ? fixture.CreateContext(tenant) : create(tenant);
-        var company = new Company { Code = "CASH", LegalName = "Cash Fixture", BaseCurrency = "USD" };
+        var company = new Company { Code = companyCode, LegalName = "Cash Fixture", BaseCurrency = "USD" };
         db.Add(company);
         await db.SaveChangesAsync();
         var bank = Account("1000", AccountClass.Asset);

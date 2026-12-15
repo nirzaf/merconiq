@@ -233,6 +233,54 @@ public sealed class BankingFeedService(
         return result ?? throw new InvalidOperationException("No cash-flow accrual basis was returned.");
     }
 
+    /// <summary>Returns selected candidate P&amp;L lines from wholly noncash journals in the
+    /// same snapshot as the reviewed cash and accrual basis. This is evidence for review,
+    /// not an adjustment decision or an authorization check.</summary>
+    public async Task<ReviewedCashBridgeEvidence> ReadReviewedCashBridgeEvidenceAsync(
+        int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
+        IReadOnlyCollection<int> candidateLineIds, CancellationToken cancellationToken = default)
+    {
+        ValidateReviewedCashRead(companyId, fromDate, toDate, reviewCutoff);
+        ArgumentNullException.ThrowIfNull(candidateLineIds);
+        if (candidateLineIds.Count is < 1 or > 100)
+            throw new ArgumentException("Select 1 to 100 exact posted line IDs.", nameof(candidateLineIds));
+        var requested = candidateLineIds.ToArray();
+        if (requested.Any(id => id <= 0) || requested.Distinct().Count() != requested.Length)
+            throw new ArgumentException("Select distinct positive posted line IDs.", nameof(candidateLineIds));
+
+        ReviewedCashBridgeEvidence? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var reviewed = await ReadReviewedCashWithinSnapshotAsync(companyId, fromDate, toDate,
+                reviewCutoff.ToUniversalTime(), cancellationToken);
+            var cashAccounts = reviewed.Classifications.Reconciliation.AccountIds.ToArray();
+            var candidates = await (
+                from line in context.JournalLines.AsNoTracking()
+                join account in context.ChartOfAccounts.AsNoTracking()
+                    on new { line.CompanyId, Id = line.ChartOfAccountId }
+                    equals new { account.CompanyId, account.Id }
+                where line.CompanyId == companyId && requested.Contains(line.Id)
+                    && line.JournalEntry.CompanyId == companyId
+                    && line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate
+                    && (account.AccountClass == AccountClass.Expense || account.AccountClass == AccountClass.Income)
+                    && !context.JournalLines.Any(peer => peer.CompanyId == companyId
+                        && peer.JournalEntryId == line.JournalEntryId && cashAccounts.Contains(peer.ChartOfAccountId))
+                orderby line.Id
+                select new CashBridgeCandidateLine(line.Id, line.JournalEntryId, line.JournalEntry.PostingDate,
+                    line.JournalEntry.ReversalOfJournalEntryId, line.ChartOfAccountId,
+                    account.AccountClass!.Value, line.Debit, line.Credit))
+                .ToArrayAsync(cancellationToken);
+            if (candidates.Length != requested.Length)
+                throw new ArgumentException("A selected line is not eligible in this company, period and cash scope.",
+                    nameof(candidateLineIds));
+
+            var profitAndLoss = await new FinanceStatementService(context)
+                .GetProfitAndLossAsync(companyId, fromDate, toDate, cancellationToken);
+            result = new ReviewedCashBridgeEvidence(new ReviewedCashAccrualBasis(reviewed, profitAndLoss), candidates);
+        }, cancellationToken);
+        return result ?? throw new InvalidOperationException("No cash bridge evidence was returned.");
+    }
+
     private void ValidateReviewedCashRead(int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff)
     {
         if (companyId <= 0 || fromDate > toDate || reviewCutoff == default)
@@ -487,6 +535,16 @@ public sealed record ReviewedLedgerCashComparison(ReviewedLedgerCashSnapshot Ear
 
 /// <summary>Input evidence for an indirect reconciliation, not a completed indirect statement.</summary>
 public sealed record ReviewedCashAccrualBasis(ReviewedLedgerCashSnapshot Reviewed, ProfitAndLossStatement ProfitAndLoss);
+
+/// <summary>Unapproved income-statement line from a journal without scoped cash movement.</summary>
+public sealed record CashBridgeCandidateLine(int JournalLineId, int JournalEntryId, DateOnly PostingDate,
+    int? ReversalOfJournalEntryId, int AccountId, AccountClass CurrentAccountClass, decimal Debit, decimal Credit)
+{
+    public decimal ProfitContribution => Credit - Debit;
+}
+
+public sealed record ReviewedCashBridgeEvidence(
+    ReviewedCashAccrualBasis Basis, IReadOnlyList<CashBridgeCandidateLine> CandidateLines);
 
 /// <summary>The sealed scopes do not designate the same chart accounts.</summary>
 public sealed class ReviewedCashScopeMismatchException()
