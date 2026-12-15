@@ -57,6 +57,8 @@ The first implemented slice is `IBankingFeedService.ReconcileLedgerCashAsync`. I
 
 The indirect bridge evidence reader may load up to 100 exact, distinct posted income or expense line IDs from wholly noncash journals in the same company, period and snapshot. It reports the line's signed contribution to profit and the current account class. Mixed cash journals, non-P&L lines and missing or foreign IDs are refused. These facts neither infer a category from source labels nor constitute review approval; no adjustment is posted or applied to the report. Historical account class, durable classification, working-capital adjustments and final indirect presentation remain open.
 
+The read-only bridge preview applies only exact, unchanged, explicitly selected evidence, reversing each selected line's signed profit contribution. It shows the remaining difference to classified operating cash and the two gross unclassified sides separately. A zero difference is not evidence of approval or completeness. No approved-adjustment writer, historical classification, working-capital calculation or published indirect statement is delivered by this preview.
+
 ### Effective cash scope persistence
 
 The ledger cash scope schema stores dated company-scoped revisions and explicit

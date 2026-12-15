@@ -409,6 +409,32 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
         Assert.Equal(40m, bridge.CandidateLines.Single(row => row.JournalLineId == saleIncome).ProfitContribution);
         Assert.Equal(-5m, bridge.CandidateLines.Single(row => row.JournalLineId == expenseLine).ProfitContribution);
 
+        var saleEvidence = bridge.CandidateLines.Single(row => row.JournalLineId == saleIncome);
+        var expenseEvidence = bridge.CandidateLines.Single(row => row.JournalLineId == expenseLine);
+        var saleSelection = new CashBridgeReviewSelection(f.Company, f.Scope, cutoff, saleEvidence);
+        var expenseSelection = new CashBridgeReviewSelection(f.Company, f.Scope, cutoff, expenseEvidence);
+        var partial = CashBridgePreview.Calculate(bridge, [expenseSelection]);
+        Assert.Equal(5m, Assert.Single(partial.Adjustments).Amount);
+        Assert.Equal(saleIncome, Assert.Single(partial.UnselectedCandidateLineIds));
+        Assert.Equal(60m, partial.AdjustedAccrualSubtotal);
+        Assert.Equal(-60m, partial.DifferenceToClassifiedOperatingCash);
+        Assert.Equal(10m, partial.UnclassifiedCashReceipts);
+        Assert.Equal(0m, partial.UnclassifiedCashPayments);
+
+        var both = CashBridgePreview.Calculate(bridge, [expenseSelection, saleSelection]);
+        Assert.Equal(-40m, both.Adjustments.Single(row => row.JournalLineId == saleIncome).Amount);
+        Assert.Equal(20m, both.AdjustedAccrualSubtotal);
+        Assert.Empty(both.UnselectedCandidateLineIds);
+        Assert.Throws<ArgumentException>(() => CashBridgePreview.Calculate(bridge, [expenseSelection, expenseSelection]));
+        Assert.Throws<ArgumentException>(() => CashBridgePreview.Calculate(bridge,
+            [expenseSelection with { ReviewCutoff = cutoff.AddSeconds(-1) }]));
+        Assert.Throws<ArgumentException>(() => CashBridgePreview.Calculate(bridge,
+            [expenseSelection with { Evidence = expenseEvidence with { Debit = 6m } }]));
+        Assert.Throws<ArgumentException>(() => CashBridgePreview.Calculate(bridge,
+            [expenseSelection with { CompanyId = f.Company + 1 }]));
+        Assert.Throws<ArgumentException>(() => CashBridgePreview.Calculate(bridge,
+            [expenseSelection with { ScopeRevisionId = f.Scope + 1 }]));
+
         var cash = await data.ChartOfAccounts.SingleAsync(account => account.Id == f.Bank);
         var cashExpense = Post(data, "expense-paid-immediately", Through, expense, cash, 7m);
         await data.SaveChangesAsync();
