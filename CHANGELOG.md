@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Internal classifier scope picker reads only published periods for the exact company, in bounded pages. The same stored company approval is required before and after reading.
+
 - Internal cash-line review preview requires the stored classifier role and an active company approval grant before and after the evidence read. No customer-facing interface is added.
 
 - Internal cash-line evidence lookup for a published company scope. Distinguishes internal transfers, unresolved lines, active decisions, withdrawals and older untrusted review history without exposing reviewer details.

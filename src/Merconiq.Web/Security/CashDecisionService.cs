@@ -133,6 +133,32 @@ internal sealed class CashDecisionService(
         return evidence;
     }
 
+    internal sealed record ScopeChoice(int Id, DateOnly From, DateOnly Through);
+    internal sealed record ScopeChoicePage(IReadOnlyList<ScopeChoice> Items, int? NextAfterScopeId);
+
+    public async Task<ScopeChoicePage> ListPublishedScopesAsync(
+        ClaimsPrincipal principal, int companyId, int afterScopeId = 0, int pageSize = 25,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (companyId <= 0 || afterScopeId < 0 || pageSize is < 1 or > 50)
+            throw new ArgumentException("Supply a company, a nonnegative cursor and a page size from 1 to 50.");
+
+        var (tenant, actor, securityStamp) = RequireBoundIdentity(principal);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = ResolveDatabase(scope.ServiceProvider, tenant);
+        await RequireCurrentGrantAsync(db, tenant, actor, securityStamp, companyId, cancellationToken);
+        var rows = await db.LedgerCashScopes.AsNoTracking()
+            .Where(record => record.CompanyId == companyId && record.IsPublished && record.Id > afterScopeId)
+            .OrderBy(record => record.Id).Take(pageSize + 1)
+            .Select(record => new ScopeChoice(record.Id, record.EffectiveFrom, record.EffectiveThrough))
+            .ToArrayAsync(cancellationToken);
+        await RequireCurrentGrantAsync(db, tenant, actor, securityStamp, companyId, cancellationToken);
+        return rows.Length <= pageSize
+            ? new ScopeChoicePage(rows, null)
+            : new ScopeChoicePage(rows[..pageSize], rows[pageSize - 1].Id);
+    }
+
     private (string Tenant, string Actor, string SecurityStamp) RequireBoundIdentity(ClaimsPrincipal principal)
     {
         var identities = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();

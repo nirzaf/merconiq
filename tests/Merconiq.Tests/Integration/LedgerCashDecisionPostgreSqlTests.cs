@@ -301,6 +301,52 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
     }
 
     [PostgreSqlFact]
+    public async Task ClassifierCanListOnlyPublishedCompanyScopesUsingBoundedCursor()
+    {
+        var f = await Seed();
+        var other = await Seed();
+        var principal = await SeedClassifier(f);
+        var roleClaimOnly = await SeedClassifier(f, grantRole: false);
+        await using var db = fixture.CreateContext(f.Tenant);
+        var draft = new LedgerCashScope
+        {
+            TenantId = f.Tenant, CompanyId = f.Company,
+            EffectiveFrom = Through.AddDays(1), EffectiveThrough = Through.AddDays(2)
+        };
+        await using var draftTransaction = await db.Database.BeginTransactionAsync();
+        db.LedgerCashScopes.Add(draft);
+        await db.SaveChangesAsAsync("fixture");
+
+        await using var provider = WriterProvider();
+        var reviewer = Writer(provider, f.Tenant);
+        var initial = await reviewer.ListPublishedScopesAsync(principal, f.Company, pageSize: 1);
+        Assert.Equal(new CashDecisionService.ScopeChoice(f.Scope, From, Through), Assert.Single(initial.Items));
+        Assert.Null(initial.NextAfterScopeId);
+        Assert.Empty((await reviewer.ListPublishedScopesAsync(principal, f.Company, f.Scope)).Items);
+
+        db.LedgerCashScopeAccounts.Add(new LedgerCashScopeAccount
+        {
+            TenantId = f.Tenant, CompanyId = f.Company, LedgerCashScopeId = draft.Id, ChartOfAccountId = f.Bank
+        });
+        await db.SaveChangesAsAsync("fixture");
+        draft.IsPublished = true;
+        await db.SaveChangesAsAsync("fixture");
+        await draftTransaction.CommitAsync();
+        var first = await reviewer.ListPublishedScopesAsync(principal, f.Company, pageSize: 1);
+        Assert.Equal(f.Scope, Assert.Single(first.Items).Id);
+        Assert.Equal(f.Scope, first.NextAfterScopeId);
+        var next = await reviewer.ListPublishedScopesAsync(principal, f.Company, first.NextAfterScopeId!.Value, 1);
+        Assert.Equal(draft.Id, Assert.Single(next.Items).Id);
+        Assert.Null(next.NextAfterScopeId);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => reviewer.ListPublishedScopesAsync(principal, f.Company, pageSize: 51));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reviewer.ListPublishedScopesAsync(roleClaimOnly, f.Company));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reviewer.ListPublishedScopesAsync(principal, other.Company));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            Writer(provider, other.Tenant).ListPublishedScopesAsync(principal, other.Company));
+    }
+
+    [PostgreSqlFact]
     public async Task ClassifierPreviewRequiresStoredRoleAndExactCompanyGrant()
     {
         var f = await Seed();
