@@ -12,7 +12,7 @@ namespace Merconiq.Web.Security;
 
 /// <summary>Internal review boundary; does not provision approvers or expose a route.</summary>
 internal sealed class DepreciationReviewService(
-    IServiceScopeFactory scopeFactory, ITenantContext requestTenant, IOptions<IdentityOptions> identityOptions)
+    IServiceScopeFactory scopeFactory, ITenantContext requestTenant, IOptions<IdentityOptions> identityOptions) : IDepreciationReviewReader
 {
     internal const string ReviewerRole = "DepreciationReviewApprover";
     internal const string AuditAction = "RecordedDepreciationReview";

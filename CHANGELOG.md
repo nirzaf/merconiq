@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Read-only API for eligible depreciation evidence in a published company scope. It requires the current dedicated reviewer role and both explicit company grants; no review is written.
+
 - Internal tenant administration can grant or revoke the dedicated depreciation reviewer role with audit and session invalidation. The role alone grants no company access. No public route or automatic assignment.
 
 - Depreciation reviews require a separate, explicit company review permission in addition to the dedicated stored role and ordinary company approval. No permission is granted automatically.

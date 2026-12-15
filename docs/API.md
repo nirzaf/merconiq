@@ -806,3 +806,8 @@ is checked against the route company, not just the caller's role name.
 <div class="callout" data-kind="note">
   <p><strong>Note:</strong> Endpoint availability does not establish a dedicated operator screen or complete module parity. Use the development OpenAPI document at <code>/swagger/v1/swagger.json</code> for request and response schemas for your checkout.</p>
 </div>
+
+
+### Depreciation review evidence candidates
+
+`GET /api/v1/companies/{companyId}/depreciation-review/scopes/{scopeId}/candidates` returns eligible posted depreciation evidence. Supply inclusive `fromDate` and `throughDate` (ISO dates). Optional `afterLineId` continues a page and `pageSize` accepts 1–50 (default 25). Use the response’s `nextAfterLineId` to request another page. Authorization requires the stored depreciation reviewer role and active, explicit company approval and depreciation review permissions. The endpoint never records a review. Authentication failure returns 401, missing authority returns 403, invalid parameters return 400, and an unavailable scope returns 404 after the authority check.

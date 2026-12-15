@@ -135,14 +135,15 @@ internal sealed class PostgreSqlOrganizationApiFactory(PostgreSqlIntegrationFixt
         });
     }
 
-    public HttpClient CreateAuthenticatedClient()
+    public HttpClient CreateAuthenticatedClient() => CreateClientForUser(EnsureAdminUser(), "Admin");
+
+    internal HttpClient CreateClientForUser(ApplicationUser user, params string[] presentedRoles)
     {
-        var user = EnsureAdminUser();
         var client = CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         var tokenHandler = new JwtSecurityTokenHandler();
         var token = tokenHandler.CreateToken(new SecurityTokenDescriptor
         {
-            Subject = new ClaimsIdentity(JwtClaimsFactory.Create(user, TestTenantId, ["Admin"])),
+            Subject = new ClaimsIdentity(JwtClaimsFactory.Create(user, TestTenantId, presentedRoles)),
             Expires = DateTime.UtcNow.AddMinutes(5),
             Issuer = "Merconiq",
             Audience = "Merconiq",

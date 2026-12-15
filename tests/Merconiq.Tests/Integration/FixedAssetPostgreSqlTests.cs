@@ -1,4 +1,7 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Merconiq.Web.Security;
 using Merconiq.Web.Tenancy;
 using Microsoft.AspNetCore.Identity;
@@ -527,6 +530,97 @@ public sealed class FixedAssetPostgreSqlTests
         Task<bool> HasStoredRoleAsync() => db.UserRoles.AsNoTracking().Where(row => row.UserId == targetId)
             .Join(db.Roles.AsNoTracking(), row => row.RoleId, role => role.Id, (_, role) => role.Name)
             .AnyAsync(name => name == DepreciationReviewService.ReviewerRole, CancellationToken.None);
+    }
+
+    [PostgreSqlFact]
+    public async Task DepreciationCandidateApiRequiresBearerRoleAndBothExactCompanyGrants()
+    {
+        const string tenant = "test-tenant";
+        string companyCode = $"RC{Guid.NewGuid():N}"[..10];
+        var setup = await CreateCompanyAsync(tenant, companyCode, mapAllRoles: true);
+        var foreign = await CreateBareCompanyAsync($"fa-{Guid.NewGuid():N}", "FOREIGN");
+        await CapitalizedVanAsync(tenant, setup);
+        var run = await WithServiceAsync(tenant, s => s.RunDepreciationAsync(setup.CompanyId, MonthEnd(1), Actor));
+        var journal = run.Postings.Single().JournalEntryId;
+        var line = (await JournalLinesAsync(tenant, journal)).Single(item => item.LineNumber == 1);
+
+        await using var db = _fixture.CreateContext(tenant);
+        var scope = new LedgerCashScope
+        {
+            TenantId = tenant, CompanyId = setup.CompanyId,
+            EffectiveFrom = new DateOnly(Year(), 1, 1), EffectiveThrough = MonthEnd(1)
+        };
+        await using (var tx = await db.Database.BeginTransactionAsync(CancellationToken.None))
+        {
+            db.LedgerCashScopes.Add(scope);
+            await db.SaveChangesAsync(CancellationToken.None);
+            db.Add(new LedgerCashScopeAccount
+            {
+                LedgerCashScopeId = scope.Id, TenantId = tenant, CompanyId = setup.CompanyId,
+                ChartOfAccountId = setup.Accounts["1000"]
+            });
+            await db.SaveChangesAsync(CancellationToken.None);
+            scope.IsPublished = true;
+            await db.SaveChangesAsync(CancellationToken.None);
+            await tx.CommitAsync(CancellationToken.None);
+        }
+
+        string id = Guid.NewGuid().ToString("N");
+        var user = new ApplicationUser
+        {
+            TenantId = tenant, Id = id, UserName = id, SecurityStamp = Guid.NewGuid().ToString("N")
+        };
+        db.Users.Add(user);
+        await db.SaveChangesAsync(CancellationToken.None);
+        var grant = new CompanyMembership
+        {
+            CompanyId = setup.CompanyId, UserId = id, Capabilities = CompanyCapability.Approve, IsActive = true
+        };
+        db.CompanyMemberships.Add(grant);
+        await db.SaveChangesAsync(CancellationToken.None);
+        using var app = new PostgreSqlOrganizationApiFactory(_fixture);
+        using var anonymous = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var authenticated = app.CreateClientForUser(user, DepreciationReviewService.ReviewerRole);
+        string Route(int company, int scopeId, int size = 25, int after = 0) =>
+            FormattableString.Invariant($"/api/v1/companies/{company}/depreciation-review/scopes/{scopeId}/candidates?fromDate={scope.EffectiveFrom:yyyy-MM-dd}&throughDate={scope.EffectiveThrough:yyyy-MM-dd}&pageSize={size}&afterLineId={after}");
+        string path = Route(setup.CompanyId, scope.Id);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await authenticated.GetAsync(path)).StatusCode);
+        var stored = await db.Roles.SingleOrDefaultAsync(row => row.Name == DepreciationReviewService.ReviewerRole,
+            CancellationToken.None);
+        if (stored is null)
+        {
+            stored = new IdentityRole(DepreciationReviewService.ReviewerRole)
+            {
+                NormalizedName = DepreciationReviewService.ReviewerRole.ToUpperInvariant()
+            };
+            db.Roles.Add(stored);
+        }
+        db.UserRoles.Add(new IdentityUserRole<string> { UserId = id, RoleId = stored.Id });
+        await db.SaveChangesAsync(CancellationToken.None);
+        Assert.Equal(HttpStatusCode.Forbidden, (await authenticated.GetAsync(path)).StatusCode);
+
+        grant.Capabilities |= CompanyCapability.ReviewDepreciation;
+        await db.SaveChangesAsync(CancellationToken.None);
+        Assert.Equal(HttpStatusCode.Forbidden, (await authenticated.GetAsync(Route(foreign, scope.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await authenticated.GetAsync(Route(setup.CompanyId, scope.Id, 51))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await authenticated.GetAsync(Route(setup.CompanyId, int.MaxValue))).StatusCode);
+        using var response = await authenticated.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<DepreciationCandidatePage>>();
+        Assert.NotNull(payload?.Data);
+        Assert.Equal(line.Id, Assert.Single(payload.Data.Items).LineId);
+        Assert.Null(payload.Data.NextAfterLineId);
+        using var endPage = await authenticated.GetAsync(Route(setup.CompanyId, scope.Id, after: line.Id));
+        Assert.Equal(HttpStatusCode.OK, endPage.StatusCode);
+        Assert.Empty((await endPage.Content.ReadFromJsonAsync<ApiResponse<DepreciationCandidatePage>>())!.Data!.Items);
+        Assert.False(await db.LedgerDepreciationReviews.AnyAsync(CancellationToken.None));
+
+        grant.Capabilities = CompanyCapability.Approve;
+        await db.SaveChangesAsync(CancellationToken.None);
+        Assert.Equal(HttpStatusCode.Forbidden, (await authenticated.GetAsync(path)).StatusCode);
     }
 
     private sealed class FailDepreciationReviewAudit(string action = DepreciationReviewService.AuditAction)

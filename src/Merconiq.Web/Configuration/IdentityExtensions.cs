@@ -33,6 +33,7 @@ public static class IdentityExtensions
         services.AddScoped<CashScopePublicationService>();
         services.AddScoped<CashDecisionService>();
         services.AddScoped<DepreciationReviewService>();
+        services.AddScoped<IDepreciationReviewReader>(sp => sp.GetRequiredService<DepreciationReviewService>());
         services.AddScoped<DepreciationReviewerRoleService>();
         services.AddScoped<ICurrentUserAuthorization>(serviceProvider =>
             serviceProvider.GetRequiredService<CurrentUserAuthorization>());
