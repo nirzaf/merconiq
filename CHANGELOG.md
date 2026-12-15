@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Internal tenant administration can grant or revoke the dedicated depreciation reviewer role with audit and session invalidation. The role alone grants no company access. No public route or automatic assignment.
+
 - Depreciation reviews require a separate, explicit company review permission in addition to the dedicated stored role and ordinary company approval. No permission is granted automatically.
 
 - Internal depreciation review discovery and preview check the dedicated stored role and current company approval before reading and again before returning data. No new route or role provisioning.

@@ -444,13 +444,99 @@ public sealed class FixedAssetPostgreSqlTests
             .BuildServiceProvider();
     }
 
-    private sealed class FailDepreciationReviewAudit : SaveChangesInterceptor
+    [PostgreSqlFact]
+    public async Task ReviewerRoleAdministrationIsTenantScopedAuditedAndInvalidatesPriorSessions()
+    {
+        string tenant = $"fa-{Guid.NewGuid():N}";
+        string foreignTenant = $"fa-{Guid.NewGuid():N}";
+        string adminId = Guid.NewGuid().ToString("N");
+        string targetId = Guid.NewGuid().ToString("N");
+        string outsiderId = Guid.NewGuid().ToString("N");
+        string stamp = Guid.NewGuid().ToString("N");
+        const string originalTargetStamp = "test-stamp-before-role-change";
+        await using var db = _fixture.CreateContext(tenant);
+        await using var foreign = _fixture.CreateContext(foreignTenant);
+        db.Users.AddRange(
+            new ApplicationUser { Id = adminId, TenantId = tenant, UserName = adminId, SecurityStamp = stamp },
+            new ApplicationUser { Id = targetId, TenantId = tenant, UserName = targetId, SecurityStamp = originalTargetStamp });
+        foreign.Users.Add(new ApplicationUser { Id = outsiderId, TenantId = foreignTenant, UserName = outsiderId });
+        await db.SaveChangesAsync(CancellationToken.None);
+        await foreign.SaveChangesAsync(CancellationToken.None);
+
+        await using var provider = RoleProvider();
+        using var identityScope = provider.CreateScope();
+        identityScope.ServiceProvider.GetRequiredService<ITenantContext>().SetTenant(tenant);
+        var roles = identityScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+        if (!await roles.RoleExistsAsync(AdminBootstrapService.AdministratorRole))
+            Assert.True((await roles.CreateAsync(new IdentityRole(AdminBootstrapService.AdministratorRole))).Succeeded);
+        var users = identityScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var administrator = await users.FindByIdAsync(adminId);
+        var tenantContext = new TenantContext();
+        tenantContext.SetTenant(tenant);
+        var options = Options.Create(new IdentityOptions());
+        var service = new DepreciationReviewerRoleService(provider.GetRequiredService<IServiceScopeFactory>(),
+            tenantContext, options);
+        ClaimsPrincipal Principal(string presentedStamp) => new(new ClaimsIdentity([
+            new Claim(options.Value.ClaimsIdentity.UserIdClaimType, adminId),
+            new Claim(options.Value.ClaimsIdentity.SecurityStampClaimType, presentedStamp),
+            new Claim(options.Value.ClaimsIdentity.RoleClaimType, AdminBootstrapService.AdministratorRole),
+            new Claim("tenant_id", tenant)
+        ], IdentityConstants.ApplicationScheme));
+        // A claimed admin role without the current stored role cannot grant access.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.SetAsync(Principal(stamp), targetId, true));
+        Assert.True((await users.AddToRoleAsync(administrator!, AdminBootstrapService.AdministratorRole)).Succeeded);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.SetAsync(Principal("stale"), targetId, true));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.SetAsync(Principal(stamp), adminId, true));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.SetAsync(Principal(stamp), outsiderId, true));
+        await using (var failing = RoleProvider(new FailDepreciationReviewAudit(
+            DepreciationReviewerRoleService.AuditAction)))
+        {
+            var failedWriter = new DepreciationReviewerRoleService(
+                failing.GetRequiredService<IServiceScopeFactory>(), tenantContext, options);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => failedWriter.SetAsync(Principal(stamp), targetId, true));
+            Assert.False(await HasStoredRoleAsync());
+            Assert.Equal(originalTargetStamp, await TargetStampAsync());
+        }
+
+        Assert.True(await service.SetAsync(Principal(stamp), targetId, true));
+        Assert.False(await service.SetAsync(Principal(stamp), targetId, true));
+        Assert.True(await HasStoredRoleAsync());
+        var afterGrant = await TargetStampAsync();
+        Assert.NotEqual(originalTargetStamp, afterGrant);
+        Assert.False(await db.CompanyMemberships.AnyAsync(row => row.UserId == targetId, CancellationToken.None));
+        Assert.True(await service.SetAsync(Principal(stamp), targetId, false));
+        Assert.False(await service.SetAsync(Principal(stamp), targetId, false));
+        Assert.False(await HasStoredRoleAsync());
+        Assert.NotEqual(afterGrant, await TargetStampAsync());
+        var audits = await db.AuditLogs.Where(row => row.Action == DepreciationReviewerRoleService.AuditAction)
+            .ToArrayAsync(CancellationToken.None);
+        Assert.Equal(2, audits.Length);
+        Assert.All(audits, row => Assert.Equal(adminId, row.Username));
+
+        ServiceProvider RoleProvider(params IInterceptor[] interceptors)
+        {
+            var services = new ServiceCollection().AddLogging().AddScoped<ITenantContext, TenantContext>()
+                .AddScoped(sp => _fixture.CreateContext(sp.GetRequiredService<ITenantContext>().TenantId, null, interceptors));
+            services.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole>().AddEntityFrameworkStores<InventoryDbContext>();
+            return services.BuildServiceProvider();
+        }
+
+        Task<string?> TargetStampAsync() => db.Users.AsNoTracking().Where(row => row.Id == targetId)
+            .Select(row => row.SecurityStamp).SingleAsync(CancellationToken.None);
+
+        Task<bool> HasStoredRoleAsync() => db.UserRoles.AsNoTracking().Where(row => row.UserId == targetId)
+            .Join(db.Roles.AsNoTracking(), row => row.RoleId, role => role.Id, (_, role) => role.Name)
+            .AnyAsync(name => name == DepreciationReviewService.ReviewerRole, CancellationToken.None);
+    }
+
+    private sealed class FailDepreciationReviewAudit(string action = DepreciationReviewService.AuditAction)
+        : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
             if (eventData.Context!.ChangeTracker.Entries<AuditLog>().Any(entry =>
-                entry.State == EntityState.Added && entry.Entity.Action == DepreciationReviewService.AuditAction))
+                entry.State == EntityState.Added && entry.Entity.Action == action))
                 throw new InvalidOperationException("Synthetic depreciation receipt failure.");
             return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
