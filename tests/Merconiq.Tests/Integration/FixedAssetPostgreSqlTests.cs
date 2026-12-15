@@ -127,17 +127,18 @@ public sealed class FixedAssetPostgreSqlTests
                  new JournalLineInput(setup.Accounts["1590"], asset.Name, 0m, 100m)]), Actor));
 
         var run = await WithServiceAsync(tenantId, service =>
-            service.RunDepreciationAsync(setup.CompanyId, MonthEnd(2), Actor));
+            service.RunDepreciationAsync(setup.CompanyId, MonthEnd(3), Actor));
 
         run.Postings[0].JournalEntryId.Should().Be(journal.JournalEntryId);
         run.Postings[0].Replayed.Should().BeTrue();
         await using var context = _fixture.CreateContext(tenantId);
-        var receipt = await context.Set<FixedAssetDepreciationReceipt>().SingleAsync(CancellationToken.None);
+        var receipt = await context.Set<FixedAssetDepreciationReceipt>().SingleAsync(row => row.PeriodIndex == 2, CancellationToken.None);
         receipt.PeriodIndex.Should().Be(2);
         receipt.JournalEntryId.Should().Be(run.Postings[1].JournalEntryId);
 
         var from = new DateOnly(Year(), 1, 1);
-        var through = MonthEnd(2);
+        var through = MonthEnd(3);
+        int scopeId;
         await using (var tx = await context.Database.BeginTransactionAsync(CancellationToken.None))
         {
             var scope = new LedgerCashScope
@@ -155,6 +156,7 @@ public sealed class FixedAssetPostgreSqlTests
             scope.IsPublished = true;
             await context.SaveChangesAsync(CancellationToken.None);
             await tx.CommitAsync(CancellationToken.None);
+            scopeId = scope.Id;
         }
 
         var unverified = (await JournalLinesAsync(tenantId, journal.JournalEntryId)).Single(line => line.LineNumber == 1);
@@ -169,6 +171,30 @@ public sealed class FixedAssetPostgreSqlTests
         result.CandidateLines.Single(line => line.JournalLineId == expense.Id).DepreciationOrigin
             .Should().Be(new CashBridgeDepreciationOrigin(asset.Id, 2));
         CashBridgePreview.Calculate(result, []).Adjustments.Should().BeEmpty();
+
+        var page = await reader.ListDepreciationCandidatesAsync(setup.CompanyId, scopeId, from, through, 0, 1,
+            CancellationToken.None);
+        page!.Items.Should().ContainSingle().Which.LineId.Should().Be(expense.Id);
+        page.NextAfterLineId.Should().Be(expense.Id);
+        var next = await reader.ListDepreciationCandidatesAsync(setup.CompanyId, scopeId, from, through, expense.Id, 1,
+            CancellationToken.None);
+        next!.Items.Should().ContainSingle().Which.PeriodIndex.Should().Be(3);
+        next.NextAfterLineId.Should().BeNull();
+        (await reader.ListDepreciationCandidatesAsync(setup.CompanyId, scopeId, from, MonthEnd(1), 0, 5,
+            CancellationToken.None))!.Items.Should().BeEmpty();
+        (await reader.ListDepreciationCandidatesAsync(setup.CompanyId, scopeId, from, through.AddDays(1), 0, 5,
+            CancellationToken.None)).Should().BeNull();
+        var otherCompany = await CreateBareCompanyAsync(tenantId, "OTHER-ORIGIN");
+        (await reader.ListDepreciationCandidatesAsync(otherCompany, scopeId, from, through, 0, 5,
+            CancellationToken.None)).Should().BeNull();
+        await using var foreign = _fixture.CreateContext($"fa-{Guid.NewGuid():N}");
+        var foreignReader = new BankingFeedService(foreign, NullLogger<BankingFeedService>.Instance);
+        (await foreignReader.ListDepreciationCandidatesAsync(setup.CompanyId, scopeId, from, through, 0, 5,
+            CancellationToken.None)).Should().BeNull();
+        var oversizedPage = async () => await reader.ListDepreciationCandidatesAsync(
+            setup.CompanyId, scopeId, from, through, 0, 51, CancellationToken.None);
+        await oversizedPage.Should().ThrowAsync<ArgumentException>();
+
 
         // Even if a current chart reclassifies the counter-leg, it is not the posted expense leg.
         var contra = await context.ChartOfAccounts.SingleAsync(account => account.Id == counterLeg.ChartOfAccountId,

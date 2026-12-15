@@ -292,6 +292,48 @@ public sealed class BankingFeedService(
         return result ?? throw new InvalidOperationException("No cash bridge evidence was returned.");
     }
 
+    /// <summary>Finds reviewable depreciation lines under one published cash scope, without
+    /// calculating the statement or granting approval. Each page is a separate read snapshot.</summary>
+    public async Task<DepreciationCandidatePage?> ListDepreciationCandidatesAsync(int companyId, int scopeRevisionId,
+        DateOnly fromDate, DateOnly toDate, int afterLineId, int pageSize, CancellationToken cancellationToken = default)
+    {
+        if (companyId <= 0 || scopeRevisionId <= 0 || fromDate > toDate || afterLineId < 0 || pageSize is < 1 or > 50)
+            throw new ArgumentException("Supply a company, published scope, ordered dates, nonnegative cursor, and page size from 1 to 50.");
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("Cash review evidence requires PostgreSQL.");
+
+        DepreciationCandidatePage? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var scope = await FindPublishedCashScopeAsync(companyId, scopeRevisionId, cancellationToken);
+            if (scope is null || fromDate < scope.EffectiveFrom || toDate > scope.EffectiveThrough)
+                return;
+            var scopedCash = CashLinesInScope(scope);
+            var rows = await (
+                from receipt in context.Set<FixedAssetDepreciationReceipt>().AsNoTracking()
+                join line in context.JournalLines.AsNoTracking() on
+                    new { receipt.JournalEntryId, receipt.CompanyId, receipt.TenantId }
+                    equals new { line.JournalEntryId, line.CompanyId, line.TenantId }
+                join account in context.ChartOfAccounts.AsNoTracking() on
+                    new { line.CompanyId, line.TenantId, Id = line.ChartOfAccountId }
+                    equals new { account.CompanyId, account.TenantId, account.Id }
+                where receipt.CompanyId == companyId && line.Id > afterLineId &&
+                    line.LineNumber == 1 && line.Debit > 0m && line.Credit == 0m &&
+                    account.AccountClass == AccountClass.Expense &&
+                    line.JournalEntry.PostingDate >= fromDate && line.JournalEntry.PostingDate <= toDate &&
+                    line.JournalEntry.ReversalOfJournalEntryId == null &&
+                    !scopedCash.Any(cash => cash.JournalEntryId == receipt.JournalEntryId)
+                orderby line.Id
+                select new DepreciationCandidateChoice(line.Id, receipt.JournalEntryId, line.JournalEntry.PostingDate,
+                    line.ChartOfAccountId, line.Debit, receipt.FixedAssetId, receipt.PeriodIndex))
+                .Take(pageSize + 1).ToArrayAsync(cancellationToken);
+            result = rows.Length <= pageSize
+                ? new DepreciationCandidatePage(rows, null)
+                : new DepreciationCandidatePage(rows[..pageSize], rows[pageSize - 1].LineId);
+        }, cancellationToken);
+        return result;
+    }
+
     private void ValidateReviewedCashRead(int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff)
     {
         if (companyId <= 0 || fromDate > toDate || reviewCutoff == default)
@@ -557,6 +599,12 @@ public sealed record CashBridgeCandidateLine(int JournalLineId, int JournalEntry
 
 /// <summary>Recorded origin of the expense leg, not an approval or an adjustment.</summary>
 public sealed record CashBridgeDepreciationOrigin(int FixedAssetId, int PeriodIndex);
+
+public sealed record DepreciationCandidateChoice(int LineId, int JournalEntryId, DateOnly PostingDate,
+    int ExpenseAccountId, decimal PostedDebit, int FixedAssetId, int PeriodIndex);
+
+public sealed record DepreciationCandidatePage(IReadOnlyList<DepreciationCandidateChoice> Items, int? NextAfterLineId);
+
 
 public sealed record ReviewedCashBridgeEvidence(
     ReviewedCashAccrualBasis Basis, IReadOnlyList<CashBridgeCandidateLine> CandidateLines);
