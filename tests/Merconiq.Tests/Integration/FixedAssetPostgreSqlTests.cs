@@ -244,6 +244,29 @@ public sealed class FixedAssetPostgreSqlTests
         asRejected.Preview.NetProfit.Should().Be(asApproved.Preview.NetProfit);
         asRejected.Preview.ClassifiedOperatingCash.Should().Be(asApproved.Preview.ClassifiedOperatingCash);
 
+        var periodBefore = await reader.ReadReviewedDepreciationPeriodAsync(setup.CompanyId, from, through, cutoff);
+        var periodApproved = await reader.ReadReviewedDepreciationPeriodAsync(setup.CompanyId, from, through, approved.RecordedAt);
+        var periodDeclined = await reader.ReadReviewedDepreciationPeriodAsync(setup.CompanyId, from, through, revision.RecordedAt);
+        Assert.Equal((0L, 0L, 2L, 0m), (periodBefore.ApprovedLines, periodBefore.DeclinedLines,
+            periodBefore.UnreviewedLines, periodBefore.ApprovedAddBack));
+        Assert.Equal((1L, 0L, 1L, expense.Debit), (periodApproved.ApprovedLines, periodApproved.DeclinedLines,
+            periodApproved.UnreviewedLines, periodApproved.ApprovedAddBack));
+        Assert.Equal((0L, 1L, 1L, 0m), (periodDeclined.ApprovedLines, periodDeclined.DeclinedLines,
+            periodDeclined.UnreviewedLines, periodDeclined.ApprovedAddBack));
+        Assert.Equal(asApproved.Preview.AdjustedAccrualSubtotal, periodApproved.AdjustedAccrualSubtotal);
+        Assert.Equal(asApproved.Preview.DifferenceToClassifiedOperatingCash, periodApproved.DifferenceToClassifiedOperatingCash);
+        Assert.Equal(periodBefore.Reviewed.Classifications.Reconciliation.ClosingBalance,
+            periodDeclined.Reviewed.Classifications.Reconciliation.ClosingBalance);
+        Assert.Equal(0L, periodApproved.ReversedOriginalLines);
+        Assert.Equal(0L, periodApproved.ReversalJournals);
+        var january = await reader.ReadReviewedDepreciationPeriodAsync(setup.CompanyId, from, MonthEnd(1), revision.RecordedAt);
+        Assert.Equal((0L, 0L, 0L, 0m), (january.ApprovedLines, january.DeclinedLines,
+            january.UnreviewedLines, january.ApprovedAddBack));
+        await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
+            foreignReader.ReadReviewedDepreciationPeriodAsync(setup.CompanyId, from, through, revision.RecordedAt));
+        await Assert.ThrowsAsync<ReviewedCashScopeUnavailableException>(() =>
+            reader.ReadReviewedDepreciationPeriodAsync(otherCompany, from, through, revision.RecordedAt));
+
         Task<RecordedDepreciationBridgePreview> ReadBridgeAsync(DateTimeOffset at) =>
             reader.ReadRecordedDepreciationBridgePreviewAsync(setup.CompanyId, from, through, at,
                 [unverified.Id, expense.Id], CancellationToken.None);
@@ -378,6 +401,10 @@ public sealed class FixedAssetPostgreSqlTests
             writer.GetCurrentReviewAsync(principal, companyId, scope.Id, line.Id, journalId ?? journal,
                 CancellationToken.None);
 
+        Task<ReviewedDepreciationPeriod> Period(int companyId, DateTimeOffset cutoff) =>
+            writer.ReadPeriodAsync(principal, companyId, scope.EffectiveFrom, scope.EffectiveThrough,
+                cutoff, CancellationToken.None);
+
         // An approval grant, a stored cash role and an untrusted depreciation role claim do not suffice.
         Assert.Empty((await Companies()).Items);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => FindScope(setup.CompanyId));
@@ -410,6 +437,7 @@ public sealed class FixedAssetPostgreSqlTests
         Assert.Null((await Companies()).NextAfterCompanyId);
         Assert.Equal(setup.CompanyId, Assert.Single((await Companies()).Items).Id);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => FindScope(otherCompany));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Period(otherCompany, DateTimeOffset.UtcNow));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Current(otherCompany));
         Assert.Null(await Current(setup.CompanyId, journal + 1000));
         var initial = Assert.IsType<DepreciationReviewContext>(await Current(setup.CompanyId));
@@ -453,12 +481,14 @@ public sealed class FixedAssetPostgreSqlTests
         var historicalPreview = await Preview(setup.CompanyId, at);
         Assert.Equal(first[0], Assert.Single(historicalPreview.Reviews).ReviewId);
         Assert.Single(historicalPreview.Preview.Adjustments);
+        Assert.Equal(line.Debit, (await Period(setup.CompanyId, at)).ApprovedAddBack);
 
         membership.Capabilities = CompanyCapability.Approve;
         await db.SaveChangesAsAsync(Actor, CancellationToken.None);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Submit());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => List(setup.CompanyId));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Preview(setup.CompanyId, at));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Period(setup.CompanyId, at));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Current(setup.CompanyId));
 
         async Task AddStoredRoleAsync(string name)

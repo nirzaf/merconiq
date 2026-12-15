@@ -233,6 +233,57 @@ public sealed class BankingFeedService(
         return result ?? throw new InvalidOperationException("No cash-flow accrual basis was returned.");
     }
 
+    /// <summary>Read a period's reviewed depreciation totals and direct cash under one snapshot.
+    /// No other indirect adjustment or reviewer identity is inferred or disclosed.</summary>
+    public async Task<ReviewedDepreciationPeriod> ReadReviewedDepreciationPeriodAsync(
+        int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateReviewedCashRead(companyId, fromDate, toDate, reviewCutoff);
+        var cutoff = reviewCutoff.ToUniversalTime();
+        ReviewedDepreciationPeriod? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var reviewed = await ReadReviewedCashWithinSnapshotAsync(companyId, fromDate, toDate,
+                cutoff, cancellationToken);
+            var scope = await FindPublishedCashScopeAsync(companyId, reviewed.ScopeRevisionId, cancellationToken)
+                ?? throw new ReviewedCashScopeUnavailableException();
+            var tenant = scope.TenantId;
+            var candidates = DepreciationEvidenceInScope(scope, fromDate, toDate, 0, null);
+            var history = context.LedgerDepreciationReviews.AsNoTracking()
+                .Where(row => row.CompanyId == companyId && row.TenantId == tenant &&
+                    row.LedgerCashScopeId == scope.Id && row.RecordedAt <= cutoff);
+            var decisions = history.Where(row => !history.Any(next => next.SupersedesReviewId == row.Id));
+            var journal = context.JournalEntries.AsNoTracking()
+                .Where(row => row.CompanyId == companyId && row.TenantId == tenant);
+            // New fixed-asset postings cannot be reversed by the posting service. If an older
+            // reversal exists, leave it unresolved rather than adding back the original blindly.
+            var summary = await (
+                from line in candidates
+                join decision in decisions on new { Line = line.LineId, Entry = line.JournalEntryId }
+                    equals new { Line = decision.JournalLineId, Entry = decision.JournalEntryId } into matches
+                from decision in matches.DefaultIfEmpty()
+                let reversed = journal.Any(row => row.ReversalOfJournalEntryId == line.JournalEntryId &&
+                    row.PostingDate <= toDate)
+                group line by reversed ? 3 : decision == null ? 0 : decision.Approved ? 1 : 2 into disposition
+                select new { State = disposition.Key, Count = disposition.LongCount(), Amount = disposition.Sum(row => row.PostedDebit) })
+                .ToDictionaryAsync(row => row.State, cancellationToken);
+            var reversalCount = await journal.Where(row => row.PostingDate >= fromDate && row.PostingDate <= toDate)
+                .LongCountAsync(row => context.Set<FixedAssetDepreciationReceipt>().Any(receipt =>
+                    receipt.CompanyId == companyId && receipt.TenantId == tenant &&
+                    row.ReversalOfJournalEntryId == receipt.JournalEntryId), cancellationToken);
+            var profit = await new FinanceStatementService(context)
+                .GetProfitAndLossAsync(companyId, fromDate, toDate, cancellationToken);
+
+            result = new ReviewedDepreciationPeriod(reviewed, profit.NetProfit,
+                summary.GetValueOrDefault(1)?.Amount ?? 0m,
+                summary.GetValueOrDefault(1)?.Count ?? 0, summary.GetValueOrDefault(2)?.Count ?? 0,
+                summary.GetValueOrDefault(0)?.Count ?? 0, summary.GetValueOrDefault(3)?.Count ?? 0,
+                reversalCount);
+        }, cancellationToken);
+        return result ?? throw new InvalidOperationException("No reviewed depreciation period was returned.");
+    }
+
     /// <summary>Returns selected candidate P&amp;L lines from wholly noncash journals in the
     /// same snapshot as the reviewed cash and accrual basis. This is evidence for review,
     /// not an adjustment decision or an authorization check.</summary>
@@ -417,6 +468,23 @@ public sealed class BankingFeedService(
     }
 
     private IQueryable<DepreciationCandidateChoice> DepreciationCandidatesInScope(
+        LedgerCashScope scope, DateOnly fromDate, DateOnly toDate, int afterLineId, int? exactLineId) =>
+        DepreciationEvidenceInScope(scope, fromDate, toDate, afterLineId, exactLineId)
+            .Select(row => new DepreciationCandidateChoice(row.LineId, row.JournalEntryId, row.PostingDate,
+                row.ExpenseAccountId, row.PostedDebit, row.FixedAssetId, row.PeriodIndex));
+
+    private sealed class DepreciationEvidenceRow
+    {
+        public int LineId { get; init; }
+        public int JournalEntryId { get; init; }
+        public DateOnly PostingDate { get; init; }
+        public int ExpenseAccountId { get; init; }
+        public decimal PostedDebit { get; init; }
+        public int FixedAssetId { get; init; }
+        public int PeriodIndex { get; init; }
+    }
+
+    private IQueryable<DepreciationEvidenceRow> DepreciationEvidenceInScope(
         LedgerCashScope scope, DateOnly fromDate, DateOnly toDate, int afterLineId, int? exactLineId)
     {
         var scopedCash = CashLinesInScope(scope);
@@ -435,8 +503,16 @@ public sealed class BankingFeedService(
                    line.JournalEntry.ReversalOfJournalEntryId == null &&
                    !scopedCash.Any(cash => cash.JournalEntryId == receipt.JournalEntryId)
                orderby line.Id
-               select new DepreciationCandidateChoice(line.Id, receipt.JournalEntryId, line.JournalEntry.PostingDate,
-                   line.ChartOfAccountId, line.Debit, receipt.FixedAssetId, receipt.PeriodIndex);
+               select new DepreciationEvidenceRow
+               {
+                   LineId = line.Id,
+                   JournalEntryId = receipt.JournalEntryId,
+                   PostingDate = line.JournalEntry.PostingDate,
+                   ExpenseAccountId = line.ChartOfAccountId,
+                   PostedDebit = line.Debit,
+                   FixedAssetId = receipt.FixedAssetId,
+                   PeriodIndex = receipt.PeriodIndex
+               };
     }
 
     private void ValidateReviewedCashRead(int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff)
@@ -690,6 +766,15 @@ public sealed record ReviewedLedgerCashSnapshot(
 
 /// <summary>Two reviewed reporting periods read under the same ledger snapshot.</summary>
 public sealed record ReviewedLedgerCashComparison(ReviewedLedgerCashSnapshot Earlier, ReviewedLedgerCashSnapshot Later);
+
+/// <summary>Read-only partial bridge. A zero gap does not establish reconciliation.</summary>
+public sealed record ReviewedDepreciationPeriod(ReviewedLedgerCashSnapshot Reviewed, decimal NetProfit,
+    decimal ApprovedAddBack, long ApprovedLines, long DeclinedLines, long UnreviewedLines,
+    long ReversedOriginalLines, long ReversalJournals)
+{
+    public decimal AdjustedAccrualSubtotal => NetProfit + ApprovedAddBack;
+    public decimal DifferenceToClassifiedOperatingCash => Reviewed.Classifications.Operating.Net - AdjustedAccrualSubtotal;
+}
 
 /// <summary>Input evidence for an indirect reconciliation, not a completed indirect statement.</summary>
 public sealed record ReviewedCashAccrualBasis(ReviewedLedgerCashSnapshot Reviewed, ProfitAndLossStatement ProfitAndLoss);

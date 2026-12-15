@@ -76,6 +76,12 @@ internal sealed class DepreciationReviewService(
             banking => banking.ReadScopedDepreciationBridgePreviewAsync(companyId, scopeId, fromDate,
                 throughDate, cutoff, selectedLineIds, cancellationToken), cancellationToken);
 
+    internal Task<ReviewedDepreciationPeriod> ReadPeriodAsync(ClaimsPrincipal principal, int companyId,
+        DateOnly fromDate, DateOnly throughDate, DateTimeOffset cutoff, CancellationToken cancellationToken = default) =>
+        ReadWithApprovalAsync(principal, companyId,
+            banking => banking.ReadReviewedDepreciationPeriodAsync(companyId, fromDate, throughDate, cutoff,
+                cancellationToken), cancellationToken);
+
     // A historical report cutoff is not a safe predecessor for recording a new decision.
     internal Task<DepreciationReviewContext?> GetCurrentReviewAsync(ClaimsPrincipal principal, int companyId,
         int scopeId, int lineId, int expectedJournalId, CancellationToken cancellationToken = default)

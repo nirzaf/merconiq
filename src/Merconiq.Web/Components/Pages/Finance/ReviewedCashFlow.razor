@@ -7,6 +7,7 @@
 @implements IDisposable
 @inject ITenantContext TenantContext
 @inject IServiceScopeFactory ScopeFactory
+@inject DepreciationReviewService DepreciationReviews
 @inject ILogger<ReviewedCashFlow> Logger
 
 <PageTitle>Reviewed cash flow</PageTitle>
@@ -66,6 +67,16 @@ else if (_companies.Count > 0)
                        disabled="@(!_interactive || _loadingReport)" required />
             </div>
         }
+        @if (!_compare && _reviewerRolePresented)
+        {
+            <div>
+                <label for="cash-depreciation">
+                    <input id="cash-depreciation" type="checkbox" @bind="_includeDepreciation" @bind:after="ClearReport"
+                           disabled="@(!_interactive || _loadingReport)" />
+                    Include reviewed depreciation bridge
+                </label>
+            </div>
+        }
         <button type="submit" class="mud-button-root mud-button mud-button-filled mud-button-filled-primary"
                 disabled="@(!_interactive || _loadingReport || _companyId == 0)">Load report</button>
     </form>
@@ -118,6 +129,28 @@ else if (_message is null)
     </section>
 }
 
+@if (_depreciation is { } depreciation && _reportedCompany is { } depreciationCompany)
+{
+    <section aria-labelledby="cash-depreciation-summary" class="mt-6">
+        <h2 id="cash-depreciation-summary">Partial depreciation bridge</h2>
+        <p>Only eligible depreciation approvals recorded by the report cutoff are added back.
+            Working capital, other noncash adjustments, and reversals are not reconciled here.</p>
+        <dl class="cash-flow-balances">
+            <div><dt>Net profit</dt><dd>@Amount(depreciation.NetProfit)</dd></div>
+            <div><dt>Approved depreciation add-back</dt><dd>@Amount(depreciation.ApprovedAddBack)</dd></div>
+            <div><dt>Adjusted accrual subtotal</dt><dd>@Amount(depreciation.AdjustedAccrualSubtotal)</dd></div>
+            <div><dt>Classified operating cash</dt><dd>@Amount(depreciation.Reviewed.Classifications.Operating.Net)</dd></div>
+            <div><dt>Difference to classified operating cash</dt><dd>@Amount(depreciation.DifferenceToClassifiedOperatingCash)</dd></div>
+        </dl>
+        <p>In @depreciationCompany.BaseCurrency. Approved: @depreciation.ApprovedLines · declined: @depreciation.DeclinedLines · unreviewed: @depreciation.UnreviewedLines.</p>
+        @if (depreciation.ReversedOriginalLines > 0 || depreciation.ReversalJournals > 0)
+        {
+            <p>For separate review: @depreciation.ReversedOriginalLines reversed original lines and @depreciation.ReversalJournals reversal journals.</p>
+        }
+        <p>A zero difference does not establish a complete reconciliation.</p>
+    </section>
+}
+
 @if (_earlierReport is { } earlier && _report is { } later && _reportedCompany is { } compared)
 {
     var prior = earlier.Classifications;
@@ -159,6 +192,8 @@ else if (_message is null)
     private DateOnly? _through;
     private string? _cutoffText;
     private bool _compare;
+    private bool _includeDepreciation, _reviewerRolePresented;
+    private ReviewedDepreciationPeriod? _depreciation;
     private DateOnly? _earlierFrom;
     private DateOnly? _earlierThrough;
     private ReviewedLedgerCashSnapshot? _earlierReport;
@@ -195,7 +230,10 @@ else if (_message is null)
             var companies = ids.Count == 0 ? [] : await services.GetRequiredService<IOrganizationService>()
                 .GetCompaniesAsync(accessibleCompanyIds: ids.ToArray());
             if (!_disposed)
+            {
                 _companies = companies;
+                _reviewerRolePresented = user.IsInRole(DepreciationReviewService.ReviewerRole);
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex)
@@ -223,6 +261,7 @@ else if (_message is null)
         }
 
         var compare = _compare;
+        var includeDepreciation = !compare && _reviewerRolePresented && _includeDepreciation;
         var earlierFrom = _earlierFrom ?? default;
         var earlierThrough = _earlierThrough ?? default;
         if (compare && (earlierFrom == default || earlierThrough == default ||
@@ -265,7 +304,9 @@ else if (_message is null)
             var reader = services.GetRequiredService<BankingFeedService>();
             var comparison = compare ? await reader.ReadReviewedLedgerCashComparisonAsync(company.Id,
                 earlierFrom, earlierThrough, from, through, cutoff, cancellation) : null;
-            var snapshot = comparison?.Later ??
+            var depreciation = includeDepreciation ? await DepreciationReviews.ReadPeriodAsync(user,
+                company.Id, from, through, cutoff, cancellation) : null;
+            var snapshot = comparison?.Later ?? depreciation?.Reviewed ??
                 await reader.ReadReviewedLedgerCashAsync(company.Id, from, through, cutoff, cancellation);
             if (!_disposed && !await authorization.CanAccessCompanyAsync(user, company.Id, CompanyCapability.View))
             {
@@ -279,6 +320,15 @@ else if (_message is null)
                 _reportedCompany = company;
                 _report = snapshot;
                 _earlierReport = comparison?.Earlier;
+                _depreciation = depreciation;
+            }
+        }
+        catch (UnauthorizedAccessException) when (includeDepreciation)
+        {
+            if (!_disposed)
+            {
+                _includeDepreciation = false;
+                _message = "Depreciation review access is required for the bridge. Load the standard cash report without it.";
             }
         }
         catch (ReviewedCashScopeUnavailableException)
@@ -317,6 +367,7 @@ else if (_message is null)
     {
         _report = null;
         _earlierReport = null;
+        _depreciation = null;
         _reportedCompany = null;
         _message = null;
     }
