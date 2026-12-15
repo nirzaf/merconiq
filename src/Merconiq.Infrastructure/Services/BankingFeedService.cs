@@ -214,6 +214,25 @@ public sealed class BankingFeedService(
         return result ?? throw new InvalidOperationException("No reviewed cash comparison was returned.");
     }
 
+    /// <summary>Reads the accrual P&amp;L starting point and reviewed direct cash evidence together.
+    /// This does not assign indirect adjustments or authorize a report caller.</summary>
+    public async Task<ReviewedCashAccrualBasis> ReadReviewedCashAccrualBasisAsync(
+        int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateReviewedCashRead(companyId, fromDate, toDate, reviewCutoff);
+        var cutoff = reviewCutoff.ToUniversalTime();
+        ReviewedCashAccrualBasis? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            var reviewed = await ReadReviewedCashWithinSnapshotAsync(companyId, fromDate, toDate, cutoff, cancellationToken);
+            var profitAndLoss = await new FinanceStatementService(context)
+                .GetProfitAndLossAsync(companyId, fromDate, toDate, cancellationToken);
+            result = new ReviewedCashAccrualBasis(reviewed, profitAndLoss);
+        }, cancellationToken);
+        return result ?? throw new InvalidOperationException("No cash-flow accrual basis was returned.");
+    }
+
     private void ValidateReviewedCashRead(int companyId, DateOnly fromDate, DateOnly toDate, DateTimeOffset reviewCutoff)
     {
         if (companyId <= 0 || fromDate > toDate || reviewCutoff == default)
@@ -465,6 +484,9 @@ public sealed record ReviewedLedgerCashSnapshot(
 
 /// <summary>Two reviewed reporting periods read under the same ledger snapshot.</summary>
 public sealed record ReviewedLedgerCashComparison(ReviewedLedgerCashSnapshot Earlier, ReviewedLedgerCashSnapshot Later);
+
+/// <summary>Input evidence for an indirect reconciliation, not a completed indirect statement.</summary>
+public sealed record ReviewedCashAccrualBasis(ReviewedLedgerCashSnapshot Reviewed, ProfitAndLossStatement ProfitAndLoss);
 
 /// <summary>The sealed scopes do not designate the same chart accounts.</summary>
 public sealed class ReviewedCashScopeMismatchException()

@@ -350,6 +350,73 @@ public sealed class LedgerCashDecisionPostgreSqlTests(PostgreSqlIntegrationFixtu
             foreignReader.ReadReviewedLedgerCashComparisonAsync(f.Company, From, Through, nextFrom, nextFrom, cutoff));
     }
 
+    [PostgreSqlFact]
+    public async Task ReviewedCashAccrualBasisDoesNotTreatBorrowingOrUncollectedSalesAsOperatingCash()
+    {
+        var f = await Seed();
+        var principal = await SeedClassifier(f);
+        await using var provider = WriterProvider();
+        await Writer(provider, f.Tenant).RecordAsync(principal, f.Company, f.Scope, f.External, Guid.NewGuid(),
+            null, LedgerCashCategory.Financing, "Reviewed borrowing");
+
+        await using var data = fixture.CreateContext(f.Tenant);
+        ChartOfAccount Account(string code, AccountClass kind) =>
+            new() { CompanyId = f.Company, AccountCode = code, Name = code, AccountType = "Ledger", AccountClass = kind };
+        var receivable = Account("1350", AccountClass.Asset);
+        var income = Account("4050", AccountClass.Income);
+        var expense = Account("5050", AccountClass.Expense);
+        var payable = Account("2250", AccountClass.Liability);
+        data.AddRange(receivable, income, expense, payable);
+        await data.SaveChangesAsync();
+        Post(data, "sale-on-account", From, receivable, income, 40m);
+        Post(data, "expense-on-account", Through, expense, payable, 5m);
+        Post(data, "later-sale-on-account", Through.AddDays(1), receivable, income, 90m);
+        await data.SaveChangesAsync();
+
+        var concurrentAccrual = new AfterScopeRead(async () =>
+        {
+            await using var other = fixture.CreateContext(f.Tenant);
+            Post(other, "concurrent-accrual", From, receivable, income, 20m);
+            await other.SaveChangesAsync();
+        });
+        await using var snapshot = fixture.CreateContext(f.Tenant, null, concurrentAccrual);
+        var reader = new BankingFeedService(snapshot, NullLogger<BankingFeedService>.Instance);
+        var basis = await reader.ReadReviewedCashAccrualBasisAsync(
+            f.Company, From, Through, DateTimeOffset.UtcNow.AddMinutes(5));
+        Assert.Equal(1, concurrentAccrual.Invocations);
+        Assert.Equal(40m, basis.ProfitAndLoss.TotalIncome);
+        Assert.Equal(5m, basis.ProfitAndLoss.TotalExpenses);
+        Assert.Equal(35m, basis.ProfitAndLoss.NetProfit);
+        Assert.Equal(0m, basis.Reviewed.Classifications.Operating.Net);
+        Assert.Equal(10m, basis.Reviewed.Classifications.Financing.Receipts);
+        Assert.Equal(10m, basis.Reviewed.Classifications.Unclassified.Receipts);
+        Assert.Equal(20m, basis.Reviewed.Classifications.Reconciliation.ClosingBalance);
+
+        var refreshed = await reader.ReadReviewedCashAccrualBasisAsync(
+            f.Company, From, Through, DateTimeOffset.UtcNow.AddMinutes(5));
+        Assert.Equal(55m, refreshed.ProfitAndLoss.NetProfit);
+        Assert.Equal(20m, refreshed.Reviewed.Classifications.Reconciliation.ClosingBalance);
+
+        void Post(InventoryDbContext target, string source, DateOnly date, ChartOfAccount debit, ChartOfAccount credit, decimal amount)
+        {
+            var journal = new JournalEntry
+            {
+                CompanyId = f.Company, JournalNumber = source, PostingDate = date, CurrencyCode = "USD",
+                SourceDocumentType = "SyntheticFixture", SourceDocumentId = source, SourceAction = "Post",
+                RequestHash = source, TotalDebit = amount, TotalCredit = amount, PostedAtUtc = DateTime.UtcNow,
+                PostedBy = FixtureActor
+            };
+            journal.Lines.Add(Line(debit, 1, amount, 0m));
+            journal.Lines.Add(Line(credit, 2, 0m, amount));
+            target.Add(journal);
+        }
+        JournalLine Line(ChartOfAccount account, int number, decimal debit, decimal credit) => new()
+        {
+            CompanyId = f.Company, ChartOfAccountId = account.Id, AccountCodeSnapshot = account.AccountCode,
+            AccountNameSnapshot = account.Name, LineNumber = number, Debit = debit, Credit = credit
+        };
+    }
+
     private async Task<int> PublishLaterScope(Fixture f, DateOnly date, params int[] accounts)
     {
         await using var db = fixture.CreateContext(f.Tenant);
