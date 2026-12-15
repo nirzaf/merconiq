@@ -1,4 +1,5 @@
 @page "/Finance/CashLineReview"
+@using Merconiq.Core.Services
 @using Merconiq.Infrastructure.Services
 @using Merconiq.Web.Security
 @using Microsoft.AspNetCore.Authorization
@@ -7,11 +8,11 @@
 @inject CashDecisionService Review
 @inject ILogger<CashLineReview> Logger
 
-<PageTitle>Cash line review preview</PageTitle>
-<h1>Cash line review preview</h1>
-<p>Inspect posted cash lines in a published period. This page does not record, correct or withdraw decisions.</p>
+<PageTitle>Cash line review</PageTitle>
+<h1>Cash line review</h1>
+<p>Inspect posted cash lines in a published period and record their first classification. Corrections and withdrawals are not available here.</p>
 
-<button type="button" class="cash-review-action" disabled="@(!_interactive || _busy)" @onclick="RefreshAsync">Refresh companies</button>
+<button type="button" class="cash-review-action" disabled="@(!CanBrowse)" @onclick="RefreshAsync">Refresh companies</button>
 @if (_busy)
 {
     <p role="status">Loading cash review information…</p>
@@ -30,12 +31,12 @@
         }
         @foreach (var company in companies.Items)
         {
-            <button type="button" class="cash-review-action" disabled="@_busy" aria-pressed="@(_companyId == company.Id ? "true" : "false")"
+            <button type="button" class="cash-review-action" disabled="@(!CanBrowse)" aria-pressed="@(_companyId == company.Id ? "true" : "false")"
                     @onclick="() => SelectCompanyAsync(company.Id)">@company.Code · @company.LegalName</button>
         }
         @if (companies.NextAfterCompanyId is int next)
         {
-            <button type="button" class="cash-review-action" disabled="@_busy" @onclick="() => LoadCompaniesAsync(next)">Next companies</button>
+            <button type="button" class="cash-review-action" disabled="@(!CanBrowse)" @onclick="() => LoadCompaniesAsync(next)">Next companies</button>
         }
     </section>
 }
@@ -49,12 +50,12 @@
         }
         @foreach (var period in periods.Items)
         {
-            <button type="button" class="cash-review-action" disabled="@_busy" aria-pressed="@(_scopeId == period.Id ? "true" : "false")"
+            <button type="button" class="cash-review-action" disabled="@(!CanBrowse)" aria-pressed="@(_scopeId == period.Id ? "true" : "false")"
                     @onclick="() => SelectPeriodAsync(period.Id)">@period.From.ToString("d") to @period.Through.ToString("d")</button>
         }
         @if (periods.NextAfterScopeId is int next)
         {
-            <button type="button" class="cash-review-action" disabled="@_busy" @onclick="() => LoadPeriodsAsync(next)">Next periods</button>
+            <button type="button" class="cash-review-action" disabled="@(!CanBrowse)" @onclick="() => LoadPeriodsAsync(next)">Next periods</button>
         }
     </section>
 }
@@ -77,7 +78,7 @@
                         {
                             <tr>
                                 <th scope="row">@line.Id</th><td>@line.PostingDate.ToString("d")</td><td>@Amount(line.Debit)</td><td>@Amount(line.Credit)</td>
-                                <td><button type="button" class="cash-review-action" disabled="@_busy"
+                                <td><button type="button" class="cash-review-action" disabled="@(!CanBrowse)"
                                             @onclick="() => InspectAsync(line.Id)">Inspect line @line.Id</button></td>
                             </tr>
                         }
@@ -87,9 +88,13 @@
         }
         @if (lines.NextAfterLineId is int next)
         {
-            <button type="button" class="cash-review-action" disabled="@_busy" @onclick="() => LoadLinesAsync(next)">Next lines</button>
+            <button type="button" class="cash-review-action" disabled="@(!CanBrowse)" @onclick="() => LoadLinesAsync(next)">Next lines</button>
         }
     </section>
+}
+@if (_receipt is { } receipt)
+{
+    <p role="status">Recorded classification @receipt.DecisionId for line @receipt.LineId.</p>
 }
 @if (_evidence is { } evidence)
 {
@@ -102,6 +107,41 @@
         {
             <p>Reverses journal @original. Reversal evidence does not inherit a classification.</p>
         }
+        @if (evidence.State == CashLineReviewState.Unreviewed && _pending is null)
+        {
+            <fieldset class="cash-flow-filters" disabled="@_busy">
+                <legend>First classification</legend>
+                <div>
+                    <label for="review-category">Category</label>
+                    <select id="review-category" @bind="_category">
+                        <option value="">Choose a category</option>
+                        @foreach (var category in Enum.GetValues<LedgerCashCategory>())
+                        {
+                            <option value="@category.ToString()">@category</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label for="review-reason">Reason</label>
+                    <textarea id="review-reason" maxlength="500" rows="3" @bind="_reason"></textarea>
+                    <small>The reason is retained in the audit history.</small>
+                </div>
+                <button type="button" class="cash-review-action" @onclick="ReviewDecision">Review classification</button>
+            </fieldset>
+        }
+    </section>
+}
+
+@if (_pending is { } pending)
+{
+    <section class="mt-4" aria-labelledby="review-confirm-heading">
+        <h2 id="review-confirm-heading">Confirm first classification</h2>
+        <p>Record @pending.Category for line @pending.LineId? The confirmed entry and reason are retained in the audit history.</p>
+        <p><strong>Reason:</strong> @pending.Reason</p>
+        <button type="button" class="cash-review-action" disabled="@_busy" @onclick="ConfirmAsync">
+            @(_submitUncertain ? "Retry same classification" : "Confirm classification")
+        </button>
+        <button type="button" class="cash-review-action" disabled="@_busy" @onclick="CancelAsync">Cancel and refresh evidence</button>
     </section>
 }
 
@@ -122,6 +162,15 @@
     private bool _busy;
     private bool _disposed;
     private string? _message;
+
+    private string _category = "";
+    private string _reason = "";
+    private PendingClassification? _pending;
+    private (int LineId, long DecisionId)? _receipt;
+    private bool _submitUncertain;
+
+    private sealed record PendingClassification(
+        int CompanyId, int ScopeId, int LineId, LedgerCashCategory Category, string Reason, Guid RequestId);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -150,7 +199,7 @@
 
     private Task LoadCompaniesAsync(int after)
     {
-        if (!CanStart)
+        if (!CanBrowse)
             return Task.CompletedTask;
 
         ClearCompanies();
@@ -160,7 +209,7 @@
 
     private Task SelectCompanyAsync(int company)
     {
-        if (!CanStart || _companies?.Items.Any(item => item.Id == company) != true)
+        if (!CanBrowse || _companies?.Items.Any(item => item.Id == company) != true)
             return Task.CompletedTask;
 
         _companyId = company;
@@ -169,12 +218,13 @@
 
     private Task LoadPeriodsAsync(int after)
     {
-        if (!CanStart || _companyId == 0)
+        if (!CanBrowse || _companyId == 0)
             return Task.CompletedTask;
 
         _periods = null;
         _scopeId = 0;
         _lines = null;
+        ClearDecision();
         _evidence = null;
         int company = _companyId;
         return RunAsync((user, token) => Review.ListPublishedScopesAsync(user, company, after, PageSize, token),
@@ -183,7 +233,7 @@
 
     private Task SelectPeriodAsync(int scope)
     {
-        if (!CanStart || _periods?.Items.Any(item => item.Id == scope) != true)
+        if (!CanBrowse || _periods?.Items.Any(item => item.Id == scope) != true)
             return Task.CompletedTask;
 
         _scopeId = scope;
@@ -192,10 +242,11 @@
 
     private Task LoadLinesAsync(int after)
     {
-        if (!CanStart || _companyId == 0 || _scopeId == 0)
+        if (!CanBrowse || _companyId == 0 || _scopeId == 0)
             return Task.CompletedTask;
 
         _lines = null;
+        ClearDecision();
         _evidence = null;
         int company = _companyId, scope = _scopeId;
         return RunAsync((user, token) => Review.ListReviewLinesAsync(user, company, scope, after, PageSize, token),
@@ -209,9 +260,10 @@
 
     private Task InspectAsync(int lineId)
     {
-        if (!CanStart || _lines?.Items.Any(line => line.Id == lineId) != true)
+        if (!CanBrowse || _lines?.Items.Any(line => line.Id == lineId) != true)
             return Task.CompletedTask;
 
+        ClearDecision();
         _evidence = null;
         int company = _companyId, scope = _scopeId;
         return RunAsync((user, token) => Review.PreviewAsync(user, company, scope, lineId, token),
@@ -224,6 +276,97 @@
     }
 
     private bool CanStart => _interactive && !_busy && !_disposed;
+    private bool CanBrowse => CanStart && _pending is null;
+
+    private void ReviewDecision()
+    {
+        if (!CanBrowse || _evidence is not { State: CashLineReviewState.Unreviewed, CurrentDecisionId: null } evidence ||
+            evidence.CompanyId != _companyId || evidence.ScopeRevisionId != _scopeId ||
+            _lines?.Items.Any(line => line.Id == evidence.JournalLineId) != true)
+            return;
+        var reason = _reason.Trim();
+        if (!Enum.TryParse<LedgerCashCategory>(_category, out var category) || !Enum.IsDefined(category) ||
+            reason.Length is < 1 or > 500)
+        {
+            _message = "Choose a category and enter a reason of 1–500 characters.";
+            return;
+        }
+
+        _pending = new PendingClassification(_companyId, _scopeId, evidence.JournalLineId, category, reason, Guid.NewGuid());
+        _message = null;
+        _reason = "";
+        _category = "";
+    }
+
+    private Task CancelAsync()
+    {
+        if (!CanStart || _pending is not { } pending)
+            return Task.CompletedTask;
+
+        ClearDecision();
+        return InspectAsync(pending.LineId);
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (!CanStart || _pending is not { } pending)
+            return;
+
+        int generation = _generation;
+        bool Current() => !_disposed && generation == _generation;
+        var token = _lifetime.Token;
+        _busy = true;
+        _message = null;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            if (!Current())
+                return;
+
+            long id = await Review.RecordAsync(user, pending.CompanyId, pending.ScopeId, pending.LineId,
+                pending.RequestId, expectedDecisionId: null, pending.Category, pending.Reason, token);
+            if (Current())
+            {
+                ClearDecision();
+                _evidence = null;
+                _receipt = (pending.LineId, id);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException)
+        {
+            if (Current())
+            {
+                ClearCompanies();
+                _message = "You no longer have access to this cash review.";
+            }
+        }
+        catch (Exception ex)
+        {
+            // The result can be indeterminate after a transport failure. Keep the same request
+            // and exact contents for a retry; never choose a new key behind the user's back.
+            Logger.LogWarning("Cash review submission did not complete: {FailureType}", ex.GetType().Name);
+            if (Current())
+            {
+                _submitUncertain = true;
+                _message = "The classification could not be confirmed. Retry the same submission, or cancel and refresh the evidence before starting over.";
+            }
+        }
+        finally
+        {
+            if (Current())
+                _busy = false;
+        }
+    }
+
+    private void ClearDecision()
+    {
+        _category = "";
+        _reason = "";
+        _pending = null;
+        _receipt = null;
+        _submitUncertain = false;
+    }
 
     private async Task RunAsync<T>(Func<System.Security.Claims.ClaimsPrincipal, CancellationToken, Task<T>> read, Action<T> apply)
     {
@@ -272,6 +415,7 @@
         _companies = null;
         _periods = null;
         _lines = null;
+        ClearDecision();
         _evidence = null;
         _companyId = 0;
         _scopeId = 0;

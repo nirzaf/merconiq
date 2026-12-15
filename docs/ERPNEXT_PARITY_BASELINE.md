@@ -119,9 +119,12 @@ grant before returning the page. A listed line is evidence only: use the exact
 line preview to distinguish an internal transfer or legacy history before
 considering any decision. This does not add a public API or review screen.
 
-The separate `/Finance/CashLineReview` preview lets a current cash classifier
+The separate `/Finance/CashLineReview` workspace lets a current cash classifier
 choose an authorized company, sealed period, and posted cash line. It shows
 debit and credit separately, and names internal transfers, legacy histories,
-and active classifications without exposing private reviewer notes. This is
-read-only: no decision, correction, withdrawal or role is created from the
-preview. The integrated decision workflow remains open.
+and active classifications without exposing private reviewer notes. For an
+unreviewed line, the classifier can select a category and reason, review the
+exact submission, explicitly confirm, and see a durable decision receipt. A
+retry reuses the same request ID and payload. If a classification appeared after
+the preview, the original submission cannot replace it. Corrections, withdrawals,
+and role provisioning are not available from this workspace.
