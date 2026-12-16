@@ -120,7 +120,10 @@ current account roles. It flags reversals and conflicting evidence without
 applying amounts, and does not expose a new endpoint.
 An exact reversal detail read can verify the retained original and its swapped
 journal legs without moving the reversal to the original date. It leaves
-unverified or unsupported originals unapplied, and does not grant approval.
+unverified or unsupported originals unapplied, and does not grant approval. A
+PostgreSQL fixture proves that a balanced manual reversal without trade
+provenance stays unresolved and that another company in the same tenant
+cannot read the original company's reversal.
 
 ### Effective cash scope persistence
 

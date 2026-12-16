@@ -320,6 +320,32 @@ public sealed class CoreErpScenarioPostgreSqlTests
         (await reader.FindReversalAsync(env.CompanyId, through, through, reversal.JournalEntryId)).Should().BeNull();
         (await reader.FindReversalAsync(env.CompanyId, through, through, deliveryOrigin.JournalEntryId)).Should().BeNull();
 
+        // A real, balanced manual reversal is not evidence of a trade posting.
+        var manual = await reversalPosting.PostAsync(new JournalPostingRequest(env.CompanyId, through, "USD",
+            "Synthetic journal with no trade origin", "Manual", $"core-manual-{Guid.NewGuid():N}", "Post", 1,
+            [
+                new JournalLineInput(deliveryOrigin.CostOfGoodsSoldAccountId, "Manual debit", 7m, 0m),
+                new JournalLineInput(deliveryOrigin.InventoryAccountId, "Manual credit", 0m, 7m)
+            ]), Actor);
+        var manualReversal = await reversalPosting.ReverseAsync(new ReverseJournalRequest(env.CompanyId,
+            manual.JournalEntryId, "Synthetic manual reversal", reversalDate), Actor);
+        var missingOrigin = await reader.FindReversalAsync(env.CompanyId, reversalDate, reversalDate,
+            manualReversal.JournalEntryId);
+        missingOrigin.Should().NotBeNull();
+        missingOrigin!.Status.Should().Be(TradeReversalEvidenceStatus.OriginalOriginUnavailable);
+        missingOrigin.OriginalJournalId.Should().Be(manual.JournalEntryId);
+        missingOrigin.OriginalOrigin.Should().BeNull();
+
+        // A different company in the same tenant cannot read the pair either.
+        var otherCompany = new Company
+        {
+            Code = "SC-OTHER", LegalName = "Other scenario company", BaseCurrency = "USD",
+            CurrencyScale = 2, IsActive = true
+        };
+        reversalContext.Companies.Add(otherCompany);
+        await reversalContext.SaveChangesAsAsync(Actor);
+        (await reader.FindReversalAsync(otherCompany.Id, reversalDate, reversalDate, reversal.JournalEntryId))
+            .Should().BeNull();
 
         // 5. Multi-tenant isolation: Second tenant cannot observe this data
         var tenant2 = $"other-tenant-{Guid.NewGuid():N}";
