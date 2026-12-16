@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261216011650_RecordSalesInvoiceReceivableOrigin";
+        public override string LastMigrationId => "20261216034516_RecordPurchaseInvoicePayableOrigin";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -11803,6 +11803,73 @@ namespace Merconiq.Infrastructure.Migrations
                 {
                     b.Navigation("Consumptions");
                 });
+            modelBuilder.Entity("Merconiq.Core.Entities.PurchaseInvoicePayableReceipt", b =>
+                {
+                    b.Property<int>("JournalEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("GrniAccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PayableAccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PurchaseInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("JournalEntryId");
+
+                    b.HasIndex("GrniAccountId", "CompanyId", "TenantId");
+
+                    b.HasIndex("JournalEntryId", "CompanyId", "TenantId");
+
+                    b.HasIndex("PayableAccountId", "CompanyId", "TenantId");
+
+                    b.HasIndex("PurchaseInvoiceId", "CompanyId", "TenantId")
+                        .IsUnique();
+
+                    b.ToTable("PurchaseInvoicePayableReceipts");
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.PurchaseInvoicePayableReceipt", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("GrniAccountId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.JournalEntry", null)
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("PayableAccountId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.PurchaseInvoice", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseInvoiceId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
 #pragma warning restore 612, 618
         }
     }

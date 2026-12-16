@@ -305,6 +305,19 @@ public sealed class PurchaseInvoiceService(
                 actor,
                 cancellationToken);
             journalNumber = posted.JournalNumber;
+            if (!posted.Replayed)
+            {
+                context.Set<PurchaseInvoicePayableReceipt>().Add(new PurchaseInvoicePayableReceipt
+                {
+                    JournalEntryId = posted.JournalEntryId,
+                    TenantId = context.CurrentTenantId,
+                    CompanyId = request.CompanyId,
+                    PurchaseInvoiceId = invoice.Id,
+                    PayableAccountId = apAccount.ChartOfAccountId,
+                    GrniAccountId = grniAccount.ChartOfAccountId
+                });
+                await unitOfWork.SaveChangesAsAsync(actor, cancellationToken);
+            }
         }
 
         logger.LogInformation(

@@ -40,8 +40,11 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         var tenantId = $"p2p-{Guid.NewGuid():N}";
         var environment = await CreateEnvironmentWithReceiptAsync(tenantId, orderedQuantity: 100, accepted: 60);
 
-        var invoice = await WithInvoiceServiceAsync(tenantId, service => service.PostPurchaseInvoiceAsync(
-            Invoice(environment, environment.GoodsReceiptLineId), Actor));
+        var request = Invoice(environment, environment.GoodsReceiptLineId);
+        var invoice = await WithInvoiceServiceAsync(tenantId, service => service.PostPurchaseInvoiceAsync(request, Actor));
+        var retry = await WithInvoiceServiceAsync(tenantId, service => service.PostPurchaseInvoiceAsync(request, Actor));
+        retry.Replayed.Should().BeTrue();
+        retry.PurchaseInvoiceId.Should().Be(invoice.PurchaseInvoiceId);
 
         invoice.Replayed.Should().BeFalse();
         invoice.TotalValue.Should().Be(600m);
@@ -49,6 +52,22 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         invoice.JournalNumber.Should().StartWith("JV");
 
         await using var verify = _fixture.CreateContext(tenantId);
+        var origin = await verify.Set<PurchaseInvoicePayableReceipt>().AsNoTracking().SingleAsync();
+        origin.TenantId.Should().Be(tenantId);
+        origin.CompanyId.Should().Be(environment.CompanyId);
+        origin.PurchaseInvoiceId.Should().Be(invoice.PurchaseInvoiceId);
+        var legs = await verify.JournalLines.Where(line => line.JournalEntryId == origin.JournalEntryId).ToListAsync();
+        var payable = legs.Single(line => line.ChartOfAccountId == origin.PayableAccountId);
+        payable.AccountCodeSnapshot.Should().Be("2000");
+        payable.Credit.Should().Be(600m);
+        payable.Debit.Should().Be(0m);
+        var clearing = legs.Single(line => line.ChartOfAccountId == origin.GrniAccountId);
+        clearing.AccountCodeSnapshot.Should().Be("2100");
+        clearing.Debit.Should().Be(600m);
+        clearing.Credit.Should().Be(0m);
+        await using var foreign = _fixture.CreateContext($"foreign-{Guid.NewGuid():N}");
+        (await foreign.Set<PurchaseInvoicePayableReceipt>().AnyAsync()).Should().BeFalse();
+
         (await verify.StockInHand.SumAsync(stock => stock.Quantity)).Should().Be(60,
             "invoicing must never touch stock");
         var posting = BuildPostingService(verify);
@@ -61,6 +80,59 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         var payables = await WithInvoiceServiceAsync(
             tenantId, service => service.GetPayablesOpenAsync(environment.CompanyId));
         payables.TotalOpenValue.Should().Be(600m);
+    }
+
+    [PostgreSqlFact]
+    public async Task PayableOriginMigration_EmptyDowngradeWorks_RecordedReceiptPreventsDowngrade()
+    {
+        const string predecessor = "20261216011650_RecordSalesInvoiceReceivableOrigin";
+        const string migration = "20261216034516_RecordPurchaseInvoicePayableOrigin";
+        var schema = $"purchase_origin_{Guid.NewGuid():N}";
+        var tenant = $"p2p-{Guid.NewGuid():N}";
+        await using var administration = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await administration.OpenAsync();
+        await using (var create = new Npgsql.NpgsqlCommand($"""CREATE SCHEMA "{schema}" """, administration))
+            await create.ExecuteNonQueryAsync();
+
+        try
+        {
+            var connection = new Npgsql.NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+                { SearchPath = schema, Pooling = false }.ConnectionString;
+            var options = new DbContextOptionsBuilder<InventoryDbContext>().UseNpgsql(connection).Options;
+            InventoryDbContext CreateContext() => new(options, new TestTenantContext(tenant));
+
+            await using var db = CreateContext();
+            await db.Database.MigrateAsync(predecessor);
+            var environment = await CreateEnvironmentWithReceiptAsync(tenant, orderedQuantity: 100, accepted: 60, createContext: CreateContext);
+            await db.Database.MigrateAsync(migration);
+            (await db.Set<PurchaseInvoicePayableReceipt>().AnyAsync()).Should().BeFalse();
+            await db.Database.MigrateAsync(predecessor);
+            (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(migration);
+            await db.Database.MigrateAsync(migration);
+            (await db.GoodsReceiptLines.AnyAsync(line => line.Id == environment.GoodsReceiptLineId)).Should().BeTrue();
+
+            await using var invoiceContext = CreateContext();
+            var invoice = await BuildInvoiceService(invoiceContext).PostPurchaseInvoiceAsync(
+                Invoice(environment, environment.GoodsReceiptLineId), Actor);
+
+            var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.MigrateAsync(predecessor));
+            refused.SqlState.Should().Be("55000");
+            (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(migration);
+            var retained = await db.Set<PurchaseInvoicePayableReceipt>().AsNoTracking().SingleAsync();
+            retained.PurchaseInvoiceId.Should().Be(invoice.PurchaseInvoiceId);
+            var deletion = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+                db.Database.ExecuteSqlAsync($"""
+                    DELETE FROM "PurchaseInvoicePayableReceipts" WHERE "JournalEntryId" = {retained.JournalEntryId}
+                    """));
+            deletion.SqlState.Should().Be("55000");
+            (await db.JournalLines.AnyAsync(line => line.JournalEntryId == retained.JournalEntryId
+                && line.ChartOfAccountId == retained.PayableAccountId && line.Credit == 600m)).Should().BeTrue();
+        }
+        finally
+        {
+            await using var drop = new Npgsql.NpgsqlCommand($"""DROP SCHEMA "{schema}" CASCADE""", administration);
+            await drop.ExecuteNonQueryAsync();
+        }
     }
 
     [PostgreSqlFact]
@@ -328,8 +400,10 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         string tenantId,
         int orderedQuantity,
         int accepted,
-        int? secondReceiptAccepted = null)
+        int? secondReceiptAccepted = null,
+        Func<InventoryDbContext>? createContext = null)
     {
+        createContext ??= () => _fixture.CreateContext(tenantId);
         int companyId;
         int supplierId;
         int locationId;
@@ -337,7 +411,7 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         int purchaseOrderLineId;
         int goodsReceiptLineId;
         int? secondGoodsReceiptLineId = null;
-        await using (var setup = _fixture.CreateContext(tenantId))
+        await using (var setup = createContext())
         {
             var company = new Company
             {
@@ -418,7 +492,7 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         }
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        await using (var calendarContext = _fixture.CreateContext(tenantId))
+        await using (var calendarContext = createContext())
         {
             var calendar = new FiscalCalendarService(
                 calendarContext, new UnitOfWork(calendarContext), NullLogger<FiscalCalendarService>.Instance);
@@ -429,7 +503,7 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         }
 
         // Post the receipt through the real G2 service so the invoice matches posted evidence.
-        var receiptContext = _fixture.CreateContext(tenantId);
+        var receiptContext = createContext();
         var goodsReceiptService = BuildGoodsReceiptService(receiptContext, tenantId);
         try
         {
@@ -444,7 +518,7 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
             if (secondReceiptAccepted is { } secondAccepted)
             {
                 await receiptContext.DisposeAsync();
-                receiptContext = _fixture.CreateContext(tenantId);
+                receiptContext = createContext();
                 var secondService = BuildGoodsReceiptService(receiptContext, tenantId);
                 await secondService.PostGoodsReceiptAsync(
                     new PostGoodsReceiptRequest(
