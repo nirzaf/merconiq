@@ -43,6 +43,9 @@ public sealed class PaymentAdvancesTransfersPostgreSqlTests
             new PostPaymentRequest(environment.CompanyId, PaymentEntryType.Pay, PaymentMethod.BankTransfer,
                 "adv-1", 250m, [], SupplierId: environment.SupplierId, IsAdvance: true), Actor));
 
+        await using (var verifyAdvance = _fixture.CreateContext(tenantId))
+            (await verifyAdvance.Set<PaymentSettlementOrigin>().AnyAsync()).Should().BeFalse();
+
         var payables = await WithInvoiceServiceAsync(tenantId, service =>
             service.GetPayablesOpenAsync(environment.CompanyId));
         payables.TotalOpenValue.Should().Be(400m, "open items are per invoice; advances reduce the party balance");
@@ -112,6 +115,9 @@ public sealed class PaymentAdvancesTransfersPostgreSqlTests
         second.PaymentEntryId.Should().Be(first.PaymentEntryId);
 
         var trialBalance = await TrialBalanceAsync(tenantId, environment.CompanyId);
+        await using var verify = _fixture.CreateContext(tenantId);
+        (await verify.Set<PaymentSettlementOrigin>().AnyAsync()).Should().BeFalse();
+
         trialBalance.Rows.Single(row => row.AccountCode == "1020").Debit.Should().Be(75m, "cash drawer receives");
         trialBalance.Rows.Single(row => row.AccountCode == "1000").Credit.Should().Be(75m, "bank sends");
         trialBalance.TotalDebit.Should().Be(trialBalance.TotalCredit);

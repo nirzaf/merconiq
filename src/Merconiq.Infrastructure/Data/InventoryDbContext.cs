@@ -2558,6 +2558,36 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<PaymentSettlementOrigin>(entity =>
+        {
+            entity.ToTable("PaymentSettlementOrigins", table => table.HasCheckConstraint(
+                "CK_PaymentSettlementOrigins_PartyDirection",
+                "\"PaymentType\" IN ('Pay', 'Receive')"));
+            entity.Property(receipt => receipt.PaymentType).HasConversion<string>().HasMaxLength(16).IsRequired();
+            entity.HasQueryFilter(receipt => receipt.TenantId == CurrentTenantId);
+            entity.HasKey(receipt => receipt.JournalEntryId);
+            entity.Property(receipt => receipt.JournalEntryId).ValueGeneratedNever();
+            entity.Property(receipt => receipt.TenantId).HasMaxLength(64).IsRequired();
+            entity.HasIndex(receipt => new { receipt.PaymentEntryId, receipt.CompanyId, receipt.TenantId })
+                .IsUnique();
+            entity.HasOne<PaymentEntry>().WithMany()
+                .HasForeignKey(receipt => new { receipt.PaymentEntryId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(payment => new { payment.Id, payment.CompanyId, payment.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(receipt => new { receipt.JournalEntryId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(journal => new { journal.Id, journal.CompanyId, journal.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ChartOfAccount>().WithMany()
+                .HasForeignKey(receipt => new { receipt.TenderAccountId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(account => new { account.Id, account.CompanyId, account.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ChartOfAccount>().WithMany()
+                .HasForeignKey(receipt => new { receipt.SettlementAccountId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(account => new { account.Id, account.CompanyId, account.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<PaymentAllocation>(entity =>
         {
             entity.HasQueryFilter(allocation => allocation.TenantId == CurrentTenantId);

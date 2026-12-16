@@ -90,6 +90,12 @@ credit accounts with the goods receipt and journal. The source remains distinct
 from the later supplier-invoice clearing event. No historical inference,
 matching or working-capital adjustments are added by this write path.
 
+Allocated supplier payments and customer receipts now record the posting-time
+tender and settlement accounts as append-only journal evidence. Advances and
+internal transfers do not acquire a settlement receipt. This is not approval or
+classification of cash flows, evidence spanning older postings, or an adjustment
+applied to the report.
+
 | Acceptance ID | Posted facts | Required result |
 | --- | --- | --- |
 | FIN-CF-001G | From zero, receive stock worth 60, invoice all of it from the supplier and pay 35. Deliver stock with cost 20, invoice the customer 120 and collect 70. Classify both external cash lines as operating. | Accrual profit 100; receivables increase 50, inventory increases 40, payables increase 25, and GRNI net change is zero. The indirect total is 35 and equals reviewed operating cash. Do not count the receipt and invoice as two liabilities. |

@@ -314,6 +314,21 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
         (await verify.JournalEntries.CountAsync(entry => entry.SourceDocumentType == "PaymentEntry"))
             .Should().Be(1);
         (await verify.PaymentAllocations.SumAsync(allocation => allocation.Amount)).Should().Be(400m);
+        var origin = await verify.Set<PaymentSettlementOrigin>().AsNoTracking().SingleAsync();
+        origin.TenantId.Should().Be(tenantId);
+        origin.CompanyId.Should().Be(environment.CompanyId);
+        origin.PaymentEntryId.Should().Be(first.PaymentEntryId);
+        origin.PaymentType.Should().Be(PaymentEntryType.Pay);
+        var legs = await verify.JournalLines.Where(line => line.JournalEntryId == origin.JournalEntryId).ToListAsync();
+        var tender = legs.Single(line => line.ChartOfAccountId == origin.TenderAccountId);
+        var settlement = legs.Single(line => line.ChartOfAccountId == origin.SettlementAccountId);
+        tender.AccountCodeSnapshot.Should().Be("1000");
+        tender.Credit.Should().Be(400m);
+        settlement.AccountCodeSnapshot.Should().Be("2000");
+        settlement.Debit.Should().Be(400m);
+        await using var foreign = _fixture.CreateContext($"foreign-{Guid.NewGuid():N}");
+        (await foreign.Set<PaymentSettlementOrigin>().AnyAsync()).Should().BeFalse();
+
     }
 
     private static PostPurchaseInvoiceRequest Invoice(

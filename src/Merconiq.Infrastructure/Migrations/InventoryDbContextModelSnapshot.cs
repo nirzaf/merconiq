@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261216042002_RecordGoodsReceiptInventoryOrigin";
+        public override string LastMigrationId => "20261216044559_RecordPaymentSettlementOrigin";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -11932,6 +11932,81 @@ namespace Merconiq.Infrastructure.Migrations
                     b.HasOne("Merconiq.Core.Entities.JournalEntry", null)
                         .WithMany()
                         .HasForeignKey("JournalEntryId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.PaymentSettlementOrigin", b =>
+                {
+                    b.Property<int>("JournalEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PaymentEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PaymentType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("SettlementAccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("TenderAccountId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("JournalEntryId");
+
+                    b.HasIndex("JournalEntryId", "CompanyId", "TenantId");
+
+                    b.HasIndex("PaymentEntryId", "CompanyId", "TenantId")
+                        .IsUnique();
+
+                    b.HasIndex("SettlementAccountId", "CompanyId", "TenantId");
+
+                    b.HasIndex("TenderAccountId", "CompanyId", "TenantId");
+
+                    b.ToTable("PaymentSettlementOrigins", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentSettlementOrigins_PartyDirection", "\"PaymentType\" IN ('Pay', 'Receive')");
+                        });
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.PaymentSettlementOrigin", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.JournalEntry", null)
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.PaymentEntry", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentEntryId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("SettlementAccountId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenderAccountId", "CompanyId", "TenantId")
                         .HasPrincipalKey("Id", "CompanyId", "TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

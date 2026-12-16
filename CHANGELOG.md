@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Newly posted, allocated supplier payments and customer receipts preserve the tender and settlement accounts used in the journal. Advances, transfers and historical payments are not backfilled; reports are unchanged.
+
 - Newly valued goods receipts preserve the posting-time inventory and GRNI accounts in append-only journal evidence. Existing stock values and cash-flow totals are unchanged.
 
 - New purchase-invoice postings preserve the payable and goods-received-not-invoiced clearing accounts with the posted invoice and journal. This append-only evidence does not change reports or backfill older postings.

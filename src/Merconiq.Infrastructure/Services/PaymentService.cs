@@ -266,7 +266,7 @@ public sealed class PaymentService(
             cancellationToken);
         var reference = string.IsNullOrWhiteSpace(request.Reference) ? string.Empty : $" ({request.Reference})";
         var advanceLabel = request.IsAdvance ? "advance " : string.Empty;
-        return await journalPosting.PostAsync(
+        var posted = await journalPosting.PostAsync(
             new JournalPostingRequest(
                 request.CompanyId,
                 postingDate,
@@ -291,6 +291,25 @@ public sealed class PaymentService(
                     ]),
             actor,
             cancellationToken);
+
+        // Record posting-time settlement accounts; advances and internal transfers are outside this evidence path.
+        if (!posted.Replayed && !payment.IsAdvance
+            && payment.PaymentType is PaymentEntryType.Pay or PaymentEntryType.Receive)
+        {
+            context.Set<PaymentSettlementOrigin>().Add(new PaymentSettlementOrigin
+            {
+                JournalEntryId = posted.JournalEntryId,
+                TenantId = context.CurrentTenantId,
+                CompanyId = payment.CompanyId,
+                PaymentEntryId = payment.Id,
+                PaymentType = payment.PaymentType,
+                TenderAccountId = tenderAccount.ChartOfAccountId,
+                SettlementAccountId = counterAccount.ChartOfAccountId
+            });
+            await unitOfWork.SaveChangesAsAsync(actor, cancellationToken);
+        }
+
+        return posted;
     }
 
     private async Task<JournalPostingResult> PostTransferJournalAsync(

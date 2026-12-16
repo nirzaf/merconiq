@@ -9,6 +9,8 @@ using Merconiq.Infrastructure.Repositories;
 using Merconiq.Infrastructure.Services;
 using Merconiq.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -90,6 +92,17 @@ public sealed class SalesOrderToCashPostgreSqlTests
         await using var other = _fixture.CreateContext($"foreign-{Guid.NewGuid():N}");
         (await other.Set<SalesInvoiceReceivableReceipt>().AnyAsync()).Should().BeFalse();
 
+        var settlementOrigin = await verify.Set<PaymentSettlementOrigin>().AsNoTracking().SingleAsync();
+        settlementOrigin.PaymentEntryId.Should().Be(receipt.PaymentEntryId);
+        settlementOrigin.PaymentType.Should().Be(PaymentEntryType.Receive);
+        var settlementLegs = await verify.JournalLines.Where(line => line.JournalEntryId == settlementOrigin.JournalEntryId).ToListAsync();
+        var tender = settlementLegs.Single(line => line.ChartOfAccountId == settlementOrigin.TenderAccountId);
+        var settlement = settlementLegs.Single(line => line.ChartOfAccountId == settlementOrigin.SettlementAccountId);
+        tender.AccountCodeSnapshot.Should().Be("1000");
+        tender.Debit.Should().Be(100m);
+        settlement.AccountCodeSnapshot.Should().Be("1100");
+        settlement.Credit.Should().Be(100m);
+
         (await verify.StockInHand.SumAsync(stock => stock.Quantity)).Should().Be(50);
         (await verify.StockValuationBuckets.SumAsync(bucket => bucket.Value)).Should().Be(500m);
 
@@ -157,6 +170,78 @@ public sealed class SalesOrderToCashPostgreSqlTests
             retained.SalesInvoiceId.Should().Be(invoice.SalesInvoiceId);
             (await db.JournalLines.AnyAsync(line => line.JournalEntryId == retained.JournalEntryId
                 && line.ChartOfAccountId == retained.ReceivableAccountId && line.Debit == 150m)).Should().BeTrue();
+        }
+        finally
+        {
+            await using var drop = new Npgsql.NpgsqlCommand($"""DROP SCHEMA "{schema}" CASCADE""", administration);
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task PaymentOriginMigration_EmptyDowngradeWorks_RecordedReceiptPreventsDowngrade()
+    {
+        const string predecessor = "20261216042002_RecordGoodsReceiptInventoryOrigin";
+        const string migration = "20261216044559_RecordPaymentSettlementOrigin";
+        var schema = $"payment_origin_{Guid.NewGuid():N}";
+        var tenant = $"o2c-{Guid.NewGuid():N}";
+        await using var administration = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await administration.OpenAsync();
+        await using (var create = new Npgsql.NpgsqlCommand($"""CREATE SCHEMA "{schema}" """, administration))
+            await create.ExecuteNonQueryAsync();
+
+        try
+        {
+            var connection = new Npgsql.NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+                { SearchPath = schema, Pooling = false }.ConnectionString;
+            var options = new DbContextOptionsBuilder<InventoryDbContext>().UseNpgsql(connection).Options;
+            InventoryDbContext CreateContext() => new(options, new TestTenantContext(tenant));
+
+            await using var db = CreateContext();
+            await db.Database.MigrateAsync(predecessor);
+            var environment = await CreateEnvironmentAsync(tenant, openingStock: 60, CreateContext);
+            await db.Database.MigrateAsync(migration);
+            (await db.Set<PaymentSettlementOrigin>().AnyAsync()).Should().BeFalse();
+            await db.Database.MigrateAsync(predecessor);
+            (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(migration);
+            await db.Database.MigrateAsync();
+            (await db.Companies.AnyAsync(x => x.Id == environment.CompanyId)).Should().BeTrue();
+
+            await using var orderContext = CreateContext();
+            var order = await BuildSalesService(orderContext).PostSalesOrderAsync(Order(environment, 10, SalePrice), Actor);
+            await using var deliveryContext = CreateContext();
+            var delivery = await BuildSalesService(deliveryContext).PostDeliveryAsync(
+                Delivery(environment, order.SalesOrderId, order.FirstLineId, 10), environment.MutationScope, Actor);
+            await using var invoiceContext = CreateContext();
+            var invoice = await BuildSalesService(invoiceContext).PostSalesInvoiceAsync(
+                SalesInvoice(environment, delivery.FirstLineId, environment.CustomerId), Actor);
+
+            await using var paymentContext = CreateContext();
+            var receipt = await BuildPaymentService(paymentContext).PostPaymentAsync(
+                Receipt(environment, invoice.SalesInvoiceId, 100m), Actor);
+
+            var downgrade = db.GetService<IMigrator>().GenerateScript(
+                migration, predecessor, MigrationsSqlGenerationOptions.NoTransactions);
+            await using (var transaction = await db.Database.BeginTransactionAsync())
+            {
+                var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(
+                    () => db.Database.ExecuteSqlRawAsync(downgrade));
+                refused.SqlState.Should().Be("55000");
+                refused.MessageText.Should().Contain("Cannot remove recorded payment settlement origin records");
+                await transaction.RollbackAsync();
+            }
+
+            (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(migration);
+            var retained = await db.Set<PaymentSettlementOrigin>().AsNoTracking().SingleAsync();
+            retained.PaymentEntryId.Should().Be(receipt.PaymentEntryId);
+            retained.PaymentType.Should().Be(PaymentEntryType.Receive);
+            var deletion = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+                db.Database.ExecuteSqlAsync($"""
+                    DELETE FROM "PaymentSettlementOrigins" WHERE "JournalEntryId" = {retained.JournalEntryId}
+                    """));
+            deletion.SqlState.Should().Be("55000");
+            (await db.JournalLines.AnyAsync(line => line.JournalEntryId == retained.JournalEntryId
+                && line.ChartOfAccountId == retained.SettlementAccountId && line.Credit == 100m)).Should().BeTrue();
         }
         finally
         {
