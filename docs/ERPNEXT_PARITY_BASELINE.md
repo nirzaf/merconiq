@@ -71,6 +71,13 @@ Current posting roles and caller-supplied journal source labels do not establish
 provenance. Purchases also cross goods received not invoiced (GRNI): a receipt
 posts inventory against GRNI, and the supplier invoice clears GRNI into payables.
 
+New sales-invoice postings now retain an append-only receipt linking the invoice,
+journal and original receivable account in the same tenant and company. Exact
+retries do not add receipts, and historical invoices are not backfilled. A
+disposable PostgreSQL migration test verifies that an empty downgrade is safe
+and that a populated downgrade refuses to discard the receipt. This is source
+evidence only, not an applied receivables adjustment.
+
 | Acceptance ID | Posted facts | Required result |
 | --- | --- | --- |
 | FIN-CF-001G | From zero, receive stock worth 60, invoice all of it from the supplier and pay 35. Deliver stock with cost 20, invoice the customer 120 and collect 70. Classify both external cash lines as operating. | Accrual profit 100; receivables increase 50, inventory increases 40, payables increase 25, and GRNI net change is zero. The indirect total is 35 and equals reviewed operating cash. Do not count the receipt and invoice as two liabilities. |

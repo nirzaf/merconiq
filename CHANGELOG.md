@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New sales-invoice postings record the original receivables account with the posted invoice and journal. The evidence is append-only and does not change reports or backfill historical invoices.
+
 - Read-only depreciation evidence screen for authorized reviewers, with paged posted lines and a UTC-cutoff preview of retained decisions.
 
 - Scoped read-only depreciation preview applies retained approvals at an explicit UTC cutoff without exposing reviewer identity or notes.

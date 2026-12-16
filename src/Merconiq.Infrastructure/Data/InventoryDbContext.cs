@@ -2678,6 +2678,29 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<SalesInvoiceReceivableReceipt>(entity =>
+        {
+            entity.ToTable("SalesInvoiceReceivableReceipts");
+            entity.HasQueryFilter(receipt => receipt.TenantId == CurrentTenantId);
+            entity.HasKey(receipt => receipt.JournalEntryId);
+            entity.Property(receipt => receipt.JournalEntryId).ValueGeneratedNever();
+            entity.Property(receipt => receipt.TenantId).HasMaxLength(64).IsRequired();
+            entity.HasIndex(receipt => new { receipt.SalesInvoiceId, receipt.CompanyId, receipt.TenantId })
+                .IsUnique();
+            entity.HasOne<SalesInvoice>().WithMany()
+                .HasForeignKey(receipt => new { receipt.SalesInvoiceId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(invoice => new { invoice.Id, invoice.CompanyId, invoice.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(receipt => new { receipt.JournalEntryId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(journal => new { journal.Id, journal.CompanyId, journal.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ChartOfAccount>().WithMany()
+                .HasForeignKey(receipt => new { receipt.ReceivableAccountId, receipt.CompanyId, receipt.TenantId })
+                .HasPrincipalKey(account => new { account.Id, account.CompanyId, account.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<SalesInvoiceLine>(entity =>
         {
             entity.HasQueryFilter(line => line.TenantId == CurrentTenantId);

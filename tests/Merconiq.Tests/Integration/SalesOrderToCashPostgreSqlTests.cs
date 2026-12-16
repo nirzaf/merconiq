@@ -57,10 +57,13 @@ public sealed class SalesOrderToCashPostgreSqlTests
         delivery.JournalNumber.Should().StartWith("JV");
 
         // Invoice: revenue 10 × 15 = 150 → AR 150 / Sales 150.
-        var invoice = await WithSalesServiceAsync(tenantId, service => service.PostSalesInvoiceAsync(
-            SalesInvoice(environment, delivery.FirstLineId, environment.CustomerId), Actor));
+        var invoiceRequest = SalesInvoice(environment, delivery.FirstLineId, environment.CustomerId);
+        var invoice = await WithSalesServiceAsync(tenantId, service => service.PostSalesInvoiceAsync(invoiceRequest, Actor));
         invoice.TotalValue.Should().Be(150m);
         invoice.OpenValue.Should().Be(150m);
+        var invoiceRetry = await WithSalesServiceAsync(tenantId, service => service.PostSalesInvoiceAsync(invoiceRequest, Actor));
+        invoiceRetry.Replayed.Should().BeTrue();
+        invoiceRetry.SalesInvoiceId.Should().Be(invoice.SalesInvoiceId);
 
         // Customer receipt: 100 → Bank 100 / AR 100; AR open 50.
         var receipt = await WithPaymentServiceAsync(tenantId, service => service.PostPaymentAsync(
@@ -68,6 +71,25 @@ public sealed class SalesOrderToCashPostgreSqlTests
         receipt.Replayed.Should().BeFalse();
 
         await using var verify = _fixture.CreateContext(tenantId);
+        var origin = await verify.Set<SalesInvoiceReceivableReceipt>().AsNoTracking().SingleAsync();
+        origin.TenantId.Should().Be(tenantId);
+        origin.CompanyId.Should().Be(environment.CompanyId);
+        origin.SalesInvoiceId.Should().Be(invoice.SalesInvoiceId);
+        var postedReceivable = await verify.JournalLines
+            .SingleAsync(line => line.JournalEntryId == origin.JournalEntryId
+                && line.ChartOfAccountId == origin.ReceivableAccountId);
+        postedReceivable.AccountCodeSnapshot.Should().Be("1100");
+        postedReceivable.Debit.Should().Be(invoice.TotalValue);
+        postedReceivable.Credit.Should().Be(0m);
+        var immutable = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            verify.Database.ExecuteSqlAsync($"""
+                DELETE FROM "SalesInvoiceReceivableReceipts" WHERE "JournalEntryId" = {origin.JournalEntryId}
+                """));
+        immutable.SqlState.Should().Be("55000");
+        (await verify.Set<SalesInvoiceReceivableReceipt>().CountAsync()).Should().Be(1);
+        await using var other = _fixture.CreateContext($"foreign-{Guid.NewGuid():N}");
+        (await other.Set<SalesInvoiceReceivableReceipt>().AnyAsync()).Should().BeFalse();
+
         (await verify.StockInHand.SumAsync(stock => stock.Quantity)).Should().Be(50);
         (await verify.StockValuationBuckets.SumAsync(bucket => bucket.Value)).Should().Be(500m);
 
@@ -88,6 +110,59 @@ public sealed class SalesOrderToCashPostgreSqlTests
 
         var openReceivable = invoice.TotalValue - 100m;
         openReceivable.Should().Be(50m);
+    }
+
+    [PostgreSqlFact]
+    public async Task ReceivableOriginMigration_EmptyDowngradeWorks_RecordedReceiptPreventsDowngrade()
+    {
+        const string predecessor = "20261215141653_RecordLedgerDepreciationReviews";
+        const string migration = "20261216011650_RecordSalesInvoiceReceivableOrigin";
+        var schema = $"sales_origin_{Guid.NewGuid():N}";
+        var tenant = $"o2c-{Guid.NewGuid():N}";
+        await using var administration = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await administration.OpenAsync();
+        await using (var create = new Npgsql.NpgsqlCommand($"""CREATE SCHEMA "{schema}" """, administration))
+            await create.ExecuteNonQueryAsync();
+
+        try
+        {
+            var connection = new Npgsql.NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+                { SearchPath = schema, Pooling = false }.ConnectionString;
+            var options = new DbContextOptionsBuilder<InventoryDbContext>().UseNpgsql(connection).Options;
+            InventoryDbContext CreateContext() => new(options, new TestTenantContext(tenant));
+
+            await using var db = CreateContext();
+            await db.Database.MigrateAsync(predecessor);
+            var environment = await CreateEnvironmentAsync(tenant, openingStock: 60, CreateContext);
+            await db.Database.MigrateAsync(migration);
+            (await db.Set<SalesInvoiceReceivableReceipt>().AnyAsync()).Should().BeFalse();
+            await db.Database.MigrateAsync(predecessor);
+            (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(migration);
+            await db.Database.MigrateAsync(migration);
+            (await db.Companies.AnyAsync(x => x.Id == environment.CompanyId)).Should().BeTrue();
+
+            await using var orderContext = CreateContext();
+            var order = await BuildSalesService(orderContext).PostSalesOrderAsync(Order(environment, 10, SalePrice), Actor);
+            await using var deliveryContext = CreateContext();
+            var delivery = await BuildSalesService(deliveryContext).PostDeliveryAsync(
+                Delivery(environment, order.SalesOrderId, order.FirstLineId, 10), environment.MutationScope, Actor);
+            await using var invoiceContext = CreateContext();
+            var invoice = await BuildSalesService(invoiceContext).PostSalesInvoiceAsync(
+                SalesInvoice(environment, delivery.FirstLineId, environment.CustomerId), Actor);
+
+            var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.MigrateAsync(predecessor));
+            refused.SqlState.Should().Be("55000");
+            (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(migration);
+            var retained = await db.Set<SalesInvoiceReceivableReceipt>().AsNoTracking().SingleAsync();
+            retained.SalesInvoiceId.Should().Be(invoice.SalesInvoiceId);
+            (await db.JournalLines.AnyAsync(line => line.JournalEntryId == retained.JournalEntryId
+                && line.ChartOfAccountId == retained.ReceivableAccountId && line.Debit == 150m)).Should().BeTrue();
+        }
+        finally
+        {
+            await using var drop = new Npgsql.NpgsqlCommand($"""DROP SCHEMA "{schema}" CASCADE""", administration);
+            await drop.ExecuteNonQueryAsync();
+        }
     }
 
     [PostgreSqlFact]
@@ -421,13 +496,15 @@ public sealed class SalesOrderToCashPostgreSqlTests
         return await BuildPostingService(context).GetTrialBalanceAsync(companyId, null, null);
     }
 
-    private async Task<TestEnvironment> CreateEnvironmentAsync(string tenantId, int openingStock)
+    private async Task<TestEnvironment> CreateEnvironmentAsync(
+        string tenantId, int openingStock, Func<InventoryDbContext>? createContext = null)
     {
+        createContext ??= () => _fixture.CreateContext(tenantId);
         int companyId;
         int customerId;
         int locationId;
         int itemId;
-        await using (var setup = _fixture.CreateContext(tenantId))
+        await using (var setup = createContext())
         {
             var company = new Company
             {
@@ -477,7 +554,7 @@ public sealed class SalesOrderToCashPostgreSqlTests
         }
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        await using (var calendarContext = _fixture.CreateContext(tenantId))
+        await using (var calendarContext = createContext())
         {
             var calendar = new FiscalCalendarService(
                 calendarContext, new UnitOfWork(calendarContext), NullLogger<FiscalCalendarService>.Instance);
@@ -488,7 +565,7 @@ public sealed class SalesOrderToCashPostgreSqlTests
         }
 
         // Opening valued stock through the real stock service: 60 units at cost 10.
-        var stockContext = _fixture.CreateContext(tenantId);
+        var stockContext = createContext();
         int openingStockValue = 0;
         try
         {
@@ -522,7 +599,7 @@ public sealed class SalesOrderToCashPostgreSqlTests
 
         // The stock service alone does not post GL; the opening balance journals through the
         // kernel (Dr Inventory / Cr OpeningEquity) so the trial balance reconciles with stock.
-        await using (var journalContext = _fixture.CreateContext(tenantId))
+        await using (var journalContext = createContext())
         {
             var journalPosting = BuildPostingService(journalContext);
             var inventoryAccount = await journalContext.ChartOfAccounts.SingleAsync(

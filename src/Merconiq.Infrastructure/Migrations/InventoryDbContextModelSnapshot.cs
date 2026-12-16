@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261215141653_RecordLedgerDepreciationReviews";
+        public override string LastMigrationId => "20261216011650_RecordSalesInvoiceReceivableOrigin";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -6674,6 +6674,37 @@ namespace Merconiq.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Merconiq.Core.Entities.SalesInvoiceReceivableReceipt", b =>
+                {
+                    b.Property<int>("JournalEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ReceivableAccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SalesInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("JournalEntryId");
+
+                    b.HasIndex("JournalEntryId", "CompanyId", "TenantId");
+
+                    b.HasIndex("ReceivableAccountId", "CompanyId", "TenantId");
+
+                    b.HasIndex("SalesInvoiceId", "CompanyId", "TenantId")
+                        .IsUnique();
+
+                    b.ToTable("SalesInvoiceReceivableReceipts");
+                });
+
             modelBuilder.Entity("Merconiq.Core.Entities.SalesOrder", b =>
                 {
                     b.Property<int>("Id")
@@ -10807,6 +10838,30 @@ namespace Merconiq.Infrastructure.Migrations
                     b.Navigation("SalesInvoice");
 
                     b.Navigation("TimesheetEntry");
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.SalesInvoiceReceivableReceipt", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.JournalEntry", null)
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("ReceivableAccountId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.SalesInvoice", null)
+                        .WithMany()
+                        .HasForeignKey("SalesInvoiceId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Merconiq.Core.Entities.SalesOrder", b =>

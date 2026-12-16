@@ -924,6 +924,19 @@ public sealed class SalesService(
                 actor,
                 cancellationToken);
             journalNumber = posted.JournalNumber;
+            // Only this newly authored posting is evidence; an existing journal cannot acquire it on replay.
+            if (!posted.Replayed)
+            {
+                context.Set<SalesInvoiceReceivableReceipt>().Add(new SalesInvoiceReceivableReceipt
+                {
+                    JournalEntryId = posted.JournalEntryId,
+                    TenantId = context.CurrentTenantId,
+                    CompanyId = request.CompanyId,
+                    SalesInvoiceId = invoice.Id,
+                    ReceivableAccountId = arAccount.ChartOfAccountId
+                });
+                await unitOfWork.SaveChangesAsAsync(actor, cancellationToken);
+            }
         }
 
         logger.LogInformation(
