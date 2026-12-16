@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Newly valued sales deliveries preserve the original COGS and inventory accounts with the posted journal. Zero-value deliveries, historical postings and cash-flow reports are unchanged.
+
 - Newly posted, allocated supplier payments and customer receipts preserve the tender and settlement accounts used in the journal. Advances, transfers and historical payments are not backfilled; reports are unchanged.
 
 - Newly valued goods receipts preserve the posting-time inventory and GRNI accounts in append-only journal evidence. Existing stock values and cash-flow totals are unchanged.

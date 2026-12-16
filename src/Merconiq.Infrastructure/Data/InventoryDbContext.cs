@@ -2669,6 +2669,33 @@ public class InventoryDbContext : IdentityDbContext<ApplicationUser>
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<DeliveryCogsOrigin>(entity =>
+        {
+            entity.ToTable("DeliveryCogsOrigins");
+            entity.HasQueryFilter(origin => origin.TenantId == CurrentTenantId);
+            entity.HasKey(origin => origin.JournalEntryId);
+            entity.Property(origin => origin.JournalEntryId).ValueGeneratedNever();
+            entity.Property(origin => origin.TenantId).HasMaxLength(64).IsRequired();
+            entity.HasIndex(origin => new { origin.DeliveryNoteId, origin.CompanyId, origin.TenantId })
+                .IsUnique();
+            entity.HasOne<DeliveryNote>().WithMany()
+                .HasForeignKey(origin => new { origin.DeliveryNoteId, origin.CompanyId, origin.TenantId })
+                .HasPrincipalKey(delivery => new { delivery.Id, delivery.CompanyId, delivery.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<JournalEntry>().WithMany()
+                .HasForeignKey(origin => new { origin.JournalEntryId, origin.CompanyId, origin.TenantId })
+                .HasPrincipalKey(journal => new { journal.Id, journal.CompanyId, journal.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ChartOfAccount>().WithMany()
+                .HasForeignKey(origin => new { origin.InventoryAccountId, origin.CompanyId, origin.TenantId })
+                .HasPrincipalKey(account => new { account.Id, account.CompanyId, account.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ChartOfAccount>().WithMany()
+                .HasForeignKey(origin => new { origin.CostOfGoodsSoldAccountId, origin.CompanyId, origin.TenantId })
+                .HasPrincipalKey(account => new { account.Id, account.CompanyId, account.TenantId })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<DeliveryNote>(entity =>
         {
             entity.HasQueryFilter(delivery => delivery.TenantId == CurrentTenantId);

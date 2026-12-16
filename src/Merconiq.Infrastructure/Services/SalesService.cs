@@ -747,6 +747,20 @@ public sealed class SalesService(
                 ]),
             actor,
             cancellationToken);
+        if (!posted.Replayed)
+        {
+            context.Set<DeliveryCogsOrigin>().Add(new DeliveryCogsOrigin
+            {
+                JournalEntryId = posted.JournalEntryId,
+                TenantId = context.CurrentTenantId,
+                CompanyId = delivery.CompanyId,
+                DeliveryNoteId = delivery.Id,
+                CostOfGoodsSoldAccountId = cogsAccount.ChartOfAccountId,
+                InventoryAccountId = inventoryAccount.ChartOfAccountId
+            });
+            await unitOfWork.SaveChangesAsAsync(actor, cancellationToken);
+        }
+
         return (cogsTotal, posted.JournalNumber);
     }
 

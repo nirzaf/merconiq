@@ -154,6 +154,8 @@ public sealed class SalesOrderToCashPostgreSqlTests
             await db.Database.MigrateAsync(migration);
             (await db.Companies.AnyAsync(x => x.Id == environment.CompanyId)).Should().BeTrue();
 
+            // Use current schema for the current delivery writer, then exercise only the older Down.
+            await db.Database.MigrateAsync();
             await using var orderContext = CreateContext();
             var order = await BuildSalesService(orderContext).PostSalesOrderAsync(Order(environment, 10, SalePrice), Actor);
             await using var deliveryContext = CreateContext();
@@ -163,13 +165,71 @@ public sealed class SalesOrderToCashPostgreSqlTests
             var invoice = await BuildSalesService(invoiceContext).PostSalesInvoiceAsync(
                 SalesInvoice(environment, delivery.FirstLineId, environment.CustomerId), Actor);
 
-            var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.MigrateAsync(predecessor));
-            refused.SqlState.Should().Be("55000");
+            var downgrade = db.GetService<IMigrator>().GenerateScript(
+                migration, predecessor, MigrationsSqlGenerationOptions.NoTransactions);
+            await using (var transaction = await db.Database.BeginTransactionAsync())
+            {
+                var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(
+                    () => db.Database.ExecuteSqlRawAsync(downgrade));
+                refused.SqlState.Should().Be("55000");
+                refused.MessageText.Should().Contain("Cannot remove recorded sales invoice receivable origin receipts");
+                await transaction.RollbackAsync();
+            }
             (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(migration);
             var retained = await db.Set<SalesInvoiceReceivableReceipt>().AsNoTracking().SingleAsync();
             retained.SalesInvoiceId.Should().Be(invoice.SalesInvoiceId);
             (await db.JournalLines.AnyAsync(line => line.JournalEntryId == retained.JournalEntryId
                 && line.ChartOfAccountId == retained.ReceivableAccountId && line.Debit == 150m)).Should().BeTrue();
+        }
+        finally
+        {
+            await using var drop = new Npgsql.NpgsqlCommand($"""DROP SCHEMA "{schema}" CASCADE""", administration);
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task DeliveryCogsMigration_EmptyDowngradeWorks_RecordedDeliveryPreventsDowngrade()
+    {
+        const string predecessor = "20261216044559_RecordPaymentSettlementOrigin";
+        const string migration = "20261216051642_RecordDeliveryCogsOrigin";
+        var schema = $"delivery_cogs_{Guid.NewGuid():N}";
+        var tenant = $"o2c-{Guid.NewGuid():N}";
+        await using var administration = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await administration.OpenAsync();
+        await using (var create = new Npgsql.NpgsqlCommand($"""CREATE SCHEMA "{schema}" """, administration))
+            await create.ExecuteNonQueryAsync();
+
+        try
+        {
+            var connection = new Npgsql.NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+                { SearchPath = schema, Pooling = false }.ConnectionString;
+            var options = new DbContextOptionsBuilder<InventoryDbContext>().UseNpgsql(connection).Options;
+            InventoryDbContext CreateContext() => new(options, new TestTenantContext(tenant));
+
+            await using var db = CreateContext();
+            await db.Database.MigrateAsync(predecessor);
+            var environment = await CreateEnvironmentAsync(tenant, openingStock: 60, CreateContext);
+            await db.Database.MigrateAsync(migration);
+            (await db.Set<DeliveryCogsOrigin>().AnyAsync()).Should().BeFalse();
+            await db.Database.MigrateAsync(predecessor);
+            (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(migration);
+            await db.Database.MigrateAsync(migration);
+            (await db.Companies.AnyAsync(x => x.Id == environment.CompanyId)).Should().BeTrue();
+
+            await using var orderContext = CreateContext();
+            var order = await BuildSalesService(orderContext).PostSalesOrderAsync(Order(environment, 10, SalePrice), Actor);
+            await using var deliveryContext = CreateContext();
+            var delivery = await BuildSalesService(deliveryContext).PostDeliveryAsync(
+                Delivery(environment, order.SalesOrderId, order.FirstLineId, 10), environment.MutationScope, Actor);
+            var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.MigrateAsync(predecessor));
+            refused.SqlState.Should().Be("55000");
+            refused.MessageText.Should().Contain("Cannot remove recorded delivery COGS origin records");
+            (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(migration);
+            var retained = await db.Set<DeliveryCogsOrigin>().AsNoTracking().SingleAsync();
+            retained.DeliveryNoteId.Should().Be(delivery.DeliveryNoteId);
+            (await db.JournalLines.AnyAsync(line => line.JournalEntryId == retained.JournalEntryId
+                && line.ChartOfAccountId == retained.InventoryAccountId && line.Credit == 100m)).Should().BeTrue();
         }
         finally
         {
@@ -295,6 +355,28 @@ public sealed class SalesOrderToCashPostgreSqlTests
         (await verify.StockInHand.SumAsync(stock => stock.Quantity)).Should().Be(50);
         (await verify.JournalEntries.CountAsync(entry => entry.SourceDocumentType == "DeliveryNote"))
             .Should().Be(1);
+
+        var origin = await verify.Set<DeliveryCogsOrigin>().AsNoTracking().SingleAsync();
+        origin.TenantId.Should().Be(tenantId);
+        origin.CompanyId.Should().Be(environment.CompanyId);
+        origin.DeliveryNoteId.Should().Be(first.DeliveryNoteId);
+        var journal = await verify.JournalEntries.SingleAsync(entry => entry.Id == origin.JournalEntryId);
+        journal.JournalNumber.Should().Be(first.JournalNumber);
+        var legs = await verify.JournalLines.Where(line => line.JournalEntryId == origin.JournalEntryId).ToListAsync();
+        var cogs = legs.Single(line => line.ChartOfAccountId == origin.CostOfGoodsSoldAccountId);
+        var inventory = legs.Single(line => line.ChartOfAccountId == origin.InventoryAccountId);
+        cogs.Debit.Should().Be(first.CostOfGoodsSold);
+        cogs.Credit.Should().Be(0m);
+        inventory.Debit.Should().Be(0m);
+        inventory.Credit.Should().Be(first.CostOfGoodsSold);
+        var immutable = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            verify.Database.ExecuteSqlAsync($"""
+                DELETE FROM "DeliveryCogsOrigins" WHERE "JournalEntryId" = {origin.JournalEntryId}
+                """));
+        immutable.SqlState.Should().Be("55000");
+        (await verify.Set<DeliveryCogsOrigin>().CountAsync()).Should().Be(1);
+        await using var foreign = _fixture.CreateContext($"foreign-{Guid.NewGuid():N}");
+        (await foreign.Set<DeliveryCogsOrigin>().AnyAsync()).Should().BeFalse();
     }
 
     [PostgreSqlFact]

@@ -96,6 +96,11 @@ internal transfers do not acquire a settlement receipt. This is not approval or
 classification of cash flows, evidence spanning older postings, or an adjustment
 applied to the report.
 
+Newly valued sales deliveries retain the original COGS debit and inventory
+credit in append-only evidence bound to the posted delivery and journal.
+Replays and zero-value deliveries add no new evidence; this does not
+reconstruct earlier postings or alter the cash-flow report.
+
 | Acceptance ID | Posted facts | Required result |
 | --- | --- | --- |
 | FIN-CF-001G | From zero, receive stock worth 60, invoice all of it from the supplier and pay 35. Deliver stock with cost 20, invoice the customer 120 and collect 70. Classify both external cash lines as operating. | Accrual profit 100; receivables increase 50, inventory increases 40, payables increase 25, and GRNI net change is zero. The indirect total is 35 and equals reviewed operating cash. Do not count the receipt and invoice as two liabilities. |
