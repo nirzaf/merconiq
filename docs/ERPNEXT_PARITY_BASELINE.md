@@ -118,6 +118,9 @@ posting evidence, not application of working capital in the authorized report.
 The internal period reader pages exact-company retained origins without reading
 current account roles. It flags reversals and conflicting evidence without
 applying amounts, and does not expose a new endpoint.
+An exact reversal detail read can verify the retained original and its swapped
+journal legs without moving the reversal to the original date. It leaves
+unverified or unsupported originals unapplied, and does not grant approval.
 
 ### Effective cash scope persistence
 

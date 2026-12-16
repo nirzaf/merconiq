@@ -299,14 +299,27 @@ public sealed class CoreErpScenarioPostgreSqlTests
         var reversalPosting = new JournalPostingService(reversalContext, reversalUnit,
             new FiscalCalendarService(reversalContext, reversalUnit, NullLogger<FiscalCalendarService>.Instance),
             new DocumentNumberService(reversalContext, reversalUnit), NullLogger<JournalPostingService>.Instance);
+        var reversalDate = through.DayOfYear == 1 ? through.AddDays(1) : through.AddDays(-1);
         var reversal = await reversalPosting.ReverseAsync(new ReverseJournalRequest(env.CompanyId,
-            deliveryOrigin.JournalEntryId, "Synthetic evidence reversal", through), Actor);
-        var afterOriginals = await reader.ReadPageAsync(env.CompanyId, from, through, originJournalIds.Max(), 50);
+            deliveryOrigin.JournalEntryId, "Synthetic evidence reversal", reversalDate), Actor);
+        var afterOriginals = await reader.ReadPageAsync(env.CompanyId, reversalDate, reversalDate, originJournalIds.Max(), 50);
         var reversalEvidence = afterOriginals.Entries.Should().ContainSingle().Subject;
         reversalEvidence.JournalEntryId.Should().Be(reversal.JournalEntryId);
         reversalEvidence.ReversalOfJournalEntryId.Should().Be(deliveryOrigin.JournalEntryId);
         reversalEvidence.Kind.Should().Be(TradePostingEvidenceKind.ReversalPending);
         reversalEvidence.RetainedAccountIds.Should().BeEmpty();
+
+        var pair = await reader.FindReversalAsync(env.CompanyId, reversalDate, reversalDate, reversal.JournalEntryId);
+        pair.Should().NotBeNull();
+        pair!.Status.Should().Be(TradeReversalEvidenceStatus.VerifiedJournalPair);
+        pair.OriginalPostingDate.Should().Be(through);
+        pair.ReversalPostingDate.Should().Be(reversalDate);
+        pair.OriginalOrigin!.Kind.Should().Be(TradePostingEvidenceKind.Delivery);
+        pair.OriginalOrigin.RetainedAccountIds.Should()
+            .Equal(deliveryOrigin.CostOfGoodsSoldAccountId, deliveryOrigin.InventoryAccountId);
+        (await reader.FindReversalAsync(env.CompanyId, through, through, reversal.JournalEntryId)).Should().BeNull();
+        (await reader.FindReversalAsync(env.CompanyId, through, through, deliveryOrigin.JournalEntryId)).Should().BeNull();
+
 
         // 5. Multi-tenant isolation: Second tenant cannot observe this data
         var tenant2 = $"other-tenant-{Guid.NewGuid():N}";
@@ -316,6 +329,8 @@ public sealed class CoreErpScenarioPostgreSqlTests
         (await verifyOther.StockInHand.CountAsync()).Should().Be(0);
         (await new TradePostingEvidenceReader(verifyOther).ReadPageAsync(env.CompanyId, from, through, 0, 50))
             .Entries.Should().BeEmpty();
+        (await new TradePostingEvidenceReader(verifyOther).FindReversalAsync(env.CompanyId, reversalDate,
+            reversalDate, reversal.JournalEntryId)).Should().BeNull();
     }
 
     private async Task<T> WithReceiptServiceAsync<T>(string tenantId, Func<GoodsReceiptService, Task<T>> action)

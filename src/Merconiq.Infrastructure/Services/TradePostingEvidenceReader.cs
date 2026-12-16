@@ -1,4 +1,5 @@
 using Merconiq.Core.Entities;
+using Merconiq.Core.Services;
 using Merconiq.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -23,6 +24,19 @@ public sealed record TradePostingEvidence(int JournalEntryId, DateOnly PostingDa
 
 public sealed record TradePostingEvidencePage(IReadOnlyList<TradePostingEvidence> Entries, int? NextAfterJournalId);
 
+public enum TradeReversalEvidenceStatus
+{
+    OriginalOriginUnavailable,
+    JournalPairMismatch,
+    VerifiedJournalPair
+}
+
+/// <summary>Posting evidence only: a verified pair is not a cash-flow classification or approval.</summary>
+public sealed record TradeReversalEvidence(int ReversalJournalId, DateOnly ReversalPostingDate,
+    int OriginalJournalId, DateOnly? OriginalPostingDate, TradeReversalEvidenceStatus Status,
+    TradePostingEvidence? OriginalOrigin);
+
+
 /// <summary>
 /// Bounded, tenant-bound posting provenance for an already authorized internal caller.
 /// No current account roles are consulted; neither an origin nor a page establishes approval,
@@ -30,6 +44,72 @@ public sealed record TradePostingEvidencePage(IReadOnlyList<TradePostingEvidence
 /// </summary>
 public sealed class TradePostingEvidenceReader(InventoryDbContext context)
 {
+    /// <summary>Resolves an exact reversal posted inside the requested date range. The origin is
+    /// scoped to the same tenant and company but may be in a different accounting period.</summary>
+    public async Task<TradeReversalEvidence?> FindReversalAsync(int companyId, DateOnly from, DateOnly through,
+        int reversalJournalId, CancellationToken cancellationToken = default)
+    {
+        if (companyId <= 0 || from > through || reversalJournalId <= 0)
+            throw new ArgumentException("Supply an exact company, ordered dates and positive reversal journal ID.");
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("Trade posting evidence requires PostgreSQL.");
+
+        TradeReversalEvidence? result = null;
+        await new UnitOfWork(context).ExecuteInReadSnapshotAsync(async () =>
+        {
+            result = null;
+            var tenant = context.CurrentTenantId;
+            var headers = context.JournalEntries.AsNoTracking()
+                .Where(row => row.TenantId == tenant && row.CompanyId == companyId);
+            var reversal = await headers.SingleOrDefaultAsync(row => row.Id == reversalJournalId &&
+                row.PostingDate >= from && row.PostingDate <= through &&
+                row.ReversalOfJournalEntryId != null, cancellationToken);
+            if (reversal is null)
+                return;
+
+            var originalId = reversal.ReversalOfJournalEntryId!.Value;
+            var original = await headers.SingleOrDefaultAsync(row => row.Id == originalId, cancellationToken);
+            var unresolved = new TradeReversalEvidence(reversal.Id, reversal.PostingDate,
+                originalId, original?.PostingDate, TradeReversalEvidenceStatus.OriginalOriginUnavailable, null);
+            result = unresolved;
+            if (original is null || original.ReversalOfJournalEntryId.HasValue)
+                return;
+
+            var page = await ReadPageAsync(companyId, original.PostingDate, original.PostingDate,
+                originalId - 1, 1, cancellationToken);
+            var origin = page.Entries.SingleOrDefault();
+            if (origin?.JournalEntryId != originalId || origin.Kind is TradePostingEvidenceKind.NoRetainedOrigin
+                or TradePostingEvidenceKind.ConflictingOrigins or TradePostingEvidenceKind.ReversalPending)
+                return;
+
+            var legs = await context.JournalLines.AsNoTracking()
+                .Where(row => row.TenantId == tenant && row.CompanyId == companyId &&
+                    (row.JournalEntryId == originalId || row.JournalEntryId == reversal.Id))
+                .OrderBy(row => row.JournalEntryId).ThenBy(row => row.LineNumber)
+                .Select(row => new { row.JournalEntryId, row.LineNumber, row.ChartOfAccountId, row.Debit, row.Credit })
+                .Take(2 * JournalPostingRules.MaximumLines + 1).ToArrayAsync(cancellationToken);
+            var originalLegs = legs.Where(row => row.JournalEntryId == originalId).ToArray();
+            var reversalLegs = legs.Where(row => row.JournalEntryId == reversal.Id).ToArray();
+            var matching = StringComparer.Ordinal.Equals(original.CurrencyCode, reversal.CurrencyCode) &&
+                originalLegs.Length is >= JournalPostingRules.MinimumLines and <= JournalPostingRules.MaximumLines &&
+                originalLegs.Length == reversalLegs.Length &&
+                originalLegs.Sum(row => row.Debit) == original.TotalDebit &&
+                originalLegs.Sum(row => row.Credit) == original.TotalCredit &&
+                reversalLegs.Sum(row => row.Debit) == reversal.TotalDebit &&
+                reversalLegs.Sum(row => row.Credit) == reversal.TotalCredit &&
+                originalLegs.Zip(reversalLegs).All(pair =>
+                    pair.First.LineNumber == pair.Second.LineNumber &&
+                    pair.First.ChartOfAccountId == pair.Second.ChartOfAccountId &&
+                    pair.First.Debit == pair.Second.Credit && pair.First.Credit == pair.Second.Debit);
+            result = matching ? unresolved with
+            {
+                Status = TradeReversalEvidenceStatus.VerifiedJournalPair,
+                OriginalOrigin = origin
+            } : unresolved with { Status = TradeReversalEvidenceStatus.JournalPairMismatch };
+        }, cancellationToken);
+        return result;
+    }
+
     public async Task<TradePostingEvidencePage> ReadPageAsync(int companyId, DateOnly from, DateOnly through,
         int afterJournalId, int pageSize, CancellationToken cancellationToken = default)
     {
