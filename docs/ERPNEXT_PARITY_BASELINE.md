@@ -115,6 +115,9 @@ working-capital movements. The synthetic PostgreSQL case in
 reconciles six distinct trade posting origins to their actual journal legs and
 cross-checks the resulting movement against the ledger and profit. This verifies
 posting evidence, not application of working capital in the authorized report.
+The internal period reader pages exact-company retained origins without reading
+current account roles. It flags reversals and conflicting evidence without
+applying amounts, and does not expose a new endpoint.
 
 ### Effective cash scope persistence
 
