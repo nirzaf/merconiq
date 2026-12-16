@@ -110,7 +110,11 @@ reconstruct earlier postings or alter the cash-flow report.
 A passing test must use posted source documents and journals in real PostgreSQL,
 then independently verify the authorized report against them. These cases are
 acceptance criteria only; the current bridge applies approved depreciation, not
-working-capital movements.
+working-capital movements. The synthetic PostgreSQL case in
+[CoreErpScenarioPostgreSqlTests](https://github.com/nirzaf/merconiq/blob/master/tests/Merconiq.Tests/Integration/CoreErpScenarioPostgreSqlTests.cs)
+reconciles six distinct trade posting origins to their actual journal legs and
+cross-checks the resulting movement against the ledger and profit. This verifies
+posting evidence, not application of working capital in the authorized report.
 
 ### Effective cash scope persistence
 

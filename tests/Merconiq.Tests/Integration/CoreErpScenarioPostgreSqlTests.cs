@@ -223,6 +223,57 @@ public sealed class CoreErpScenarioPostgreSqlTests
         (profit.NetProfit + tradeMovement).Should().Be(evidence.Reconciliation.NetMovement,
             "this fixture's only cash moves are the settled trade invoices");
 
+        // Independently reconcile the append-only posting evidence to the actual journal legs.
+        var intakeOrigin = await verify.Set<GoodsReceiptInventoryOrigin>().AsNoTracking().SingleAsync();
+        intakeOrigin.GoodsReceiptId.Should().Be(receipt.GoodsReceiptId);
+        var supplierOrigin = await verify.Set<PurchaseInvoicePayableReceipt>().AsNoTracking().SingleAsync();
+        supplierOrigin.PurchaseInvoiceId.Should().Be(bill.PurchaseInvoiceId);
+        var deliveryOrigin = await verify.Set<DeliveryCogsOrigin>().AsNoTracking().SingleAsync();
+        deliveryOrigin.DeliveryNoteId.Should().Be(delivery.DeliveryNoteId);
+        var customerOrigin = await verify.Set<SalesInvoiceReceivableReceipt>().AsNoTracking().SingleAsync();
+        customerOrigin.SalesInvoiceId.Should().Be(customerInvoice.SalesInvoiceId);
+        var settlements = await verify.Set<PaymentSettlementOrigin>().AsNoTracking().ToListAsync();
+        var payOrigin = settlements.Single(row => row.PaymentEntryId == payment.PaymentEntryId);
+        payOrigin.PaymentType.Should().Be(PaymentEntryType.Pay);
+        var collectOrigin = settlements.Single(row => row.PaymentEntryId == customerReceipt.PaymentEntryId);
+        collectOrigin.PaymentType.Should().Be(PaymentEntryType.Receive);
+
+        var originJournalIds = new[]
+        {
+            intakeOrigin.JournalEntryId, supplierOrigin.JournalEntryId, deliveryOrigin.JournalEntryId,
+            customerOrigin.JournalEntryId, payOrigin.JournalEntryId, collectOrigin.JournalEntryId
+        };
+        originJournalIds.Should().OnlyHaveUniqueItems();
+        var postedLegs = await verify.JournalLines.AsNoTracking()
+            .Where(leg => leg.CompanyId == env.CompanyId && originJournalIds.Contains(leg.JournalEntryId))
+            .ToListAsync();
+
+        decimal Leg(int journalId, int accountId, string code, decimal debit, decimal credit)
+        {
+            var leg = postedLegs.Single(row => row.JournalEntryId == journalId && row.ChartOfAccountId == accountId);
+            leg.AccountCodeSnapshot.Should().Be(code);
+            leg.Debit.Should().Be(debit);
+            leg.Credit.Should().Be(credit);
+            return leg.Credit - leg.Debit;
+        }
+
+        var evidenceTradeMovement =
+            Leg(intakeOrigin.JournalEntryId, intakeOrigin.InventoryAccountId, "1300", 600m, 0m)
+            + Leg(intakeOrigin.JournalEntryId, intakeOrigin.GrniAccountId, "2100", 0m, 600m)
+            + Leg(supplierOrigin.JournalEntryId, supplierOrigin.GrniAccountId, "2100", 600m, 0m)
+            + Leg(supplierOrigin.JournalEntryId, supplierOrigin.PayableAccountId, "2000", 0m, 600m)
+            + Leg(deliveryOrigin.JournalEntryId, deliveryOrigin.InventoryAccountId, "1300", 0m, 100m)
+            + Leg(customerOrigin.JournalEntryId, customerOrigin.ReceivableAccountId, "1100", 150m, 0m)
+            + Leg(payOrigin.JournalEntryId, payOrigin.SettlementAccountId, "2000", 400m, 0m)
+            + Leg(collectOrigin.JournalEntryId, collectOrigin.SettlementAccountId, "1100", 0m, 100m);
+        _ = Leg(deliveryOrigin.JournalEntryId, deliveryOrigin.CostOfGoodsSoldAccountId, "5000", 100m, 0m);
+        payOrigin.TenderAccountId.Should().Be(bankId);
+        collectOrigin.TenderAccountId.Should().Be(bankId);
+        _ = Leg(payOrigin.JournalEntryId, bankId, "1000", 0m, 400m);
+        _ = Leg(collectOrigin.JournalEntryId, bankId, "1000", 100m, 0m);
+        evidenceTradeMovement.Should().Be(tradeMovement);
+        (profit.NetProfit + evidenceTradeMovement).Should().Be(evidence.Reconciliation.NetMovement);
+
         // 5. Multi-tenant isolation: Second tenant cannot observe this data
         var tenant2 = $"other-tenant-{Guid.NewGuid():N}";
         await using var verifyOther = _fixture.CreateContext(tenant2);
