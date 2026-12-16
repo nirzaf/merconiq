@@ -61,6 +61,27 @@ The read-only bridge preview applies only exact, unchanged, explicitly selected 
 
 New fixed-asset depreciation postings record a durable, company- and tenant-bound journal origin receipt in the posting transaction. Existing journals, including an identical generic journal returned by replay, do not acquire receipts. The bridge evidence reader surfaces the receipt for the posted debit expense leg only, under the same company, tenant, cash scope and ledger snapshot. An internal cursor-paged reader lists these receipt-backed debit lines in an exact published scope and period, without computing the entire statement. An exact-line lookup now rechecks the same discovery policy for a later review step; it rejects legacy lookalikes, counter-legs and foreign records. This is origin evidence only; it does not approve or apply any indirect cash-flow adjustment. A separate append-only store can hold an approval or rejection tied to an exact receipt, journal line and published scope. PostgreSQL rejects ineligible evidence and forked or duplicate reviews and records its own timestamp. An internal writer requires the stored depreciation-reviewer role and an active company approval grant, rechecks evidence in the same transaction, and records a separate audit receipt. Replaying an exact request requires current authority and reuses the original review. No role provisioning, public write endpoint or report integration is provided.
 
+### Working-capital acceptance cases (not implemented)
+
+The [pinned ERPNext cash-flow report](https://github.com/frappe/erpnext/blob/316a03a7b660b672b40f23c75c920128a924669e/erpnext/accounts/report/cash_flow/cash_flow.py)
+treats receivables, payables and stock as separate operating rows. It sums
+period-bounded posted credits less debits for each mapped account set. Merconiq
+must establish equivalent historical evidence before applying those movements.
+Current posting roles and caller-supplied journal source labels do not establish
+provenance. Purchases also cross goods received not invoiced (GRNI): a receipt
+posts inventory against GRNI, and the supplier invoice clears GRNI into payables.
+
+| Acceptance ID | Posted facts | Required result |
+| --- | --- | --- |
+| FIN-CF-001G | From zero, receive stock worth 60, invoice all of it from the supplier and pay 35. Deliver stock with cost 20, invoice the customer 120 and collect 70. Classify both external cash lines as operating. | Accrual profit 100; receivables increase 50, inventory increases 40, payables increase 25, and GRNI net change is zero. The indirect total is 35 and equals reviewed operating cash. Do not count the receipt and invoice as two liabilities. |
+| FIN-CF-001H | Put the receipt and its matching supplier invoice in successive periods, with no payment. In the first period receive 60; in the second period clear all 60 into trade payables. | Period one shows inventory +60 and pending trade accrual +60; period two transfers that amount into payables. Each period has zero operating cash. A missing or unverified match remains visible and does not become a fabricated cash adjustment. |
+| FIN-CF-001I | Include a later posted reversal, an unrelated financing or FX line, foreign-company evidence and a journal without verified origin. | Keep reversals in their own posted period. Do not infer trade origin from a matching account class, amount or description. Never pool tenants or companies; unsupported evidence remains unapplied and visibly unresolved. |
+
+A passing test must use posted source documents and journals in real PostgreSQL,
+then independently verify the authorized report against them. These cases are
+acceptance criteria only; the current bridge applies approved depreciation, not
+working-capital movements.
+
 ### Effective cash scope persistence
 
 The ledger cash scope schema stores dated company-scoped revisions and explicit

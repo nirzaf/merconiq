@@ -192,6 +192,37 @@ public sealed class CoreErpScenarioPostgreSqlTests
         var cogsRow = tb.Rows.Single(r => r.AccountCode == "5000");
         cogsRow.Debit.Should().Be(100m, "Total cost of goods sold");
 
+        // Independently reconcile the posted sales and purchasing chain against both financial readers.
+        // This is a synthetic accounting oracle, not an automatic operating-cash classification.
+        var dates = await verify.JournalEntries.AsNoTracking()
+            .Where(journal => journal.CompanyId == env.CompanyId)
+            .Select(journal => journal.PostingDate)
+            .ToListAsync();
+        dates.Should().HaveCount(6);
+        var from = dates.Min();
+        var through = dates.Max();
+        var bankId = await verify.ChartOfAccounts.AsNoTracking()
+            .Where(account => account.CompanyId == env.CompanyId && account.AccountCode == "1000")
+            .Select(account => account.Id)
+            .SingleAsync();
+        var evidence = await new BankingFeedService(verify, NullLogger<BankingFeedService>.Instance)
+            .ReadLedgerCashEvidenceAsync(env.CompanyId, from, through, [bankId]);
+        evidence.Reconciliation.OpeningBalance.Should().Be(0m);
+        evidence.Reconciliation.ClosingBalance.Should().Be(-300m);
+        evidence.JournalMovements.Should().HaveCount(2);
+        evidence.JournalMovements.Sum(journal => journal.CashDebit).Should().Be(100m);
+        evidence.JournalMovements.Sum(journal => journal.CashCredit).Should().Be(400m);
+
+        var profit = await new FinanceStatementService(verify).GetProfitAndLossAsync(env.CompanyId, from, through);
+        profit.NetProfit.Should().Be(50m, "150 revenue less 100 cost of goods sold");
+        var tradeMovement = -(arRow.Debit - arRow.Credit)
+            - (inventoryRow.Debit - inventoryRow.Credit)
+            + (apRow.Credit - apRow.Debit)
+            + (grniRow.Credit - grniRow.Debit);
+        tradeMovement.Should().Be(-350m);
+        (profit.NetProfit + tradeMovement).Should().Be(evidence.Reconciliation.NetMovement,
+            "this fixture's only cash moves are the settled trade invoices");
+
         // 5. Multi-tenant isolation: Second tenant cannot observe this data
         var tenant2 = $"other-tenant-{Guid.NewGuid():N}";
         await using var verifyOther = _fixture.CreateContext(tenant2);
