@@ -296,6 +296,19 @@ public sealed class GoodsReceiptService(
                 actor,
                 cancellationToken);
             journalNumber = posted.JournalNumber;
+            if (!posted.Replayed)
+            {
+                context.Set<GoodsReceiptInventoryOrigin>().Add(new GoodsReceiptInventoryOrigin
+                {
+                    JournalEntryId = posted.JournalEntryId,
+                    TenantId = context.CurrentTenantId,
+                    CompanyId = request.CompanyId,
+                    GoodsReceiptId = receipt.Id,
+                    InventoryAccountId = inventoryAccount.ChartOfAccountId,
+                    GrniAccountId = grniAccount.ChartOfAccountId
+                });
+                await unitOfWork.SaveChangesAsAsync(actor, cancellationToken);
+            }
         }
 
         logger.LogInformation(

@@ -85,6 +85,11 @@ apply an adjustment. The PostgreSQL tests use a posted receipt and invoice to
 verify both legs, and verify retry, tenant filtering and populated downgrade
 refusal.
 
+New valued goods receipts also retain the exact inventory debit and GRNI
+credit accounts with the goods receipt and journal. The source remains distinct
+from the later supplier-invoice clearing event. No historical inference,
+matching or working-capital adjustments are added by this write path.
+
 | Acceptance ID | Posted facts | Required result |
 | --- | --- | --- |
 | FIN-CF-001G | From zero, receive stock worth 60, invoice all of it from the supplier and pay 35. Deliver stock with cost 20, invoice the customer 120 and collect 70. Classify both external cash lines as operating. | Accrual profit 100; receivables increase 50, inventory increases 40, payables increase 25, and GRNI net change is zero. The indirect total is 35 and equals reviewed operating cash. Do not count the receipt and invoice as two liabilities. |

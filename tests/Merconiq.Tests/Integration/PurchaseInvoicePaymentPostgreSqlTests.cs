@@ -9,6 +9,8 @@ using Merconiq.Infrastructure.Repositories;
 using Merconiq.Infrastructure.Services;
 using Merconiq.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -102,21 +104,32 @@ public sealed class PurchaseInvoicePaymentPostgreSqlTests
             InventoryDbContext CreateContext() => new(options, new TestTenantContext(tenant));
 
             await using var db = CreateContext();
+            // Exercise the empty historical transition without running current writers on a historical schema.
             await db.Database.MigrateAsync(predecessor);
-            var environment = await CreateEnvironmentWithReceiptAsync(tenant, orderedQuantity: 100, accepted: 60, createContext: CreateContext);
             await db.Database.MigrateAsync(migration);
             (await db.Set<PurchaseInvoicePayableReceipt>().AnyAsync()).Should().BeFalse();
             await db.Database.MigrateAsync(predecessor);
             (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(migration);
-            await db.Database.MigrateAsync(migration);
+            await db.Database.MigrateAsync();
+            var environment = await CreateEnvironmentWithReceiptAsync(
+                tenant, orderedQuantity: 100, accepted: 60, createContext: CreateContext);
             (await db.GoodsReceiptLines.AnyAsync(line => line.Id == environment.GoodsReceiptLineId)).Should().BeTrue();
 
             await using var invoiceContext = CreateContext();
             var invoice = await BuildInvoiceService(invoiceContext).PostPurchaseInvoiceAsync(
                 Invoice(environment, environment.GoodsReceiptLineId), Actor);
 
-            var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.MigrateAsync(predecessor));
-            refused.SqlState.Should().Be("55000");
+            // Execute this exact Down script so a newer populated migration cannot mask its guard.
+            var downgrade = db.GetService<IMigrator>().GenerateScript(
+                migration, predecessor, MigrationsSqlGenerationOptions.NoTransactions);
+            await using (var transaction = await db.Database.BeginTransactionAsync())
+            {
+                var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(
+                    () => db.Database.ExecuteSqlRawAsync(downgrade));
+                refused.SqlState.Should().Be("55000");
+                refused.MessageText.Should().Contain("Cannot remove recorded purchase invoice payable origin receipts");
+                await transaction.RollbackAsync();
+            }
             (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(migration);
             var retained = await db.Set<PurchaseInvoicePayableReceipt>().AsNoTracking().SingleAsync();
             retained.PurchaseInvoiceId.Should().Be(invoice.PurchaseInvoiceId);

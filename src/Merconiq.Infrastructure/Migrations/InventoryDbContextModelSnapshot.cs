@@ -13,7 +13,7 @@ namespace Merconiq.Infrastructure.Migrations
     [DbContext(typeof(InventoryDbContext))]
     partial class InventoryDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261216034516_RecordPurchaseInvoicePayableOrigin";
+        public override string LastMigrationId => "20261216042002_RecordGoodsReceiptInventoryOrigin";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -11865,6 +11865,73 @@ namespace Merconiq.Infrastructure.Migrations
                     b.HasOne("Merconiq.Core.Entities.PurchaseInvoice", null)
                         .WithMany()
                         .HasForeignKey("PurchaseInvoiceId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.GoodsReceiptInventoryOrigin", b =>
+                {
+                    b.Property<int>("JournalEntryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("GoodsReceiptId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("GrniAccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("InventoryAccountId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("JournalEntryId");
+
+                    b.HasIndex("GoodsReceiptId", "CompanyId", "TenantId")
+                        .IsUnique();
+
+                    b.HasIndex("GrniAccountId", "CompanyId", "TenantId");
+
+                    b.HasIndex("InventoryAccountId", "CompanyId", "TenantId");
+
+                    b.HasIndex("JournalEntryId", "CompanyId", "TenantId");
+
+                    b.ToTable("GoodsReceiptInventoryOrigins");
+                });
+
+            modelBuilder.Entity("Merconiq.Core.Entities.GoodsReceiptInventoryOrigin", b =>
+                {
+                    b.HasOne("Merconiq.Core.Entities.GoodsReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("GoodsReceiptId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("GrniAccountId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.ChartOfAccount", null)
+                        .WithMany()
+                        .HasForeignKey("InventoryAccountId", "CompanyId", "TenantId")
+                        .HasPrincipalKey("Id", "CompanyId", "TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Merconiq.Core.Entities.JournalEntry", null)
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId", "CompanyId", "TenantId")
                         .HasPrincipalKey("Id", "CompanyId", "TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

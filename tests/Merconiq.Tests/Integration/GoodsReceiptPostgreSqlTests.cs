@@ -51,6 +51,11 @@ public sealed class GoodsReceiptPostgreSqlTests
         result.AcceptedValue.Should().Be(600m);
         result.JournalNumber.Should().StartWith("JV");
         result.ReceiptNumber.Should().StartWith("GR");
+        var retry = await WithServiceAsync(tenantId, service => service.PostGoodsReceiptAsync(
+            request, environment.MutationScope, Actor));
+        retry.Replayed.Should().BeTrue();
+        retry.GoodsReceiptId.Should().Be(result.GoodsReceiptId);
+
 
         await using var verify = _fixture.CreateContext(tenantId);
         (await verify.StockInHand.SumAsync(stock => stock.Quantity)).Should().Be(60);
@@ -64,10 +69,74 @@ public sealed class GoodsReceiptPostgreSqlTests
         journal.Lines.Single(line => line.Debit > 0).AccountCodeSnapshot.Should().Be("1300");
         journal.Lines.Single(line => line.Credit > 0).AccountCodeSnapshot.Should().Be("2100");
 
+        var origin = await verify.Set<GoodsReceiptInventoryOrigin>().AsNoTracking().SingleAsync();
+        origin.TenantId.Should().Be(tenantId);
+        origin.CompanyId.Should().Be(environment.CompanyId);
+        origin.GoodsReceiptId.Should().Be(result.GoodsReceiptId);
+        origin.JournalEntryId.Should().Be(journal.Id);
+        journal.Lines.Single(line => line.ChartOfAccountId == origin.InventoryAccountId).Debit.Should().Be(600m);
+        journal.Lines.Single(line => line.ChartOfAccountId == origin.GrniAccountId).Credit.Should().Be(600m);
+        await using var foreign = _fixture.CreateContext($"foreign-{Guid.NewGuid():N}");
+        (await foreign.Set<GoodsReceiptInventoryOrigin>().AnyAsync()).Should().BeFalse();
+
+
         var obligations = await WithPurchaseOrderServiceAsync(
             tenantId, service => service.GetLineObligationsAsync(environment.PurchaseOrderId));
         obligations!.ReceivedQuantity.Should().Be(60);
         obligations.OutstandingQuantity.Should().Be(40);
+    }
+
+    [PostgreSqlFact]
+    public async Task GoodsReceiptOriginMigration_EmptyDowngradeWorks_RecordedReceiptPreventsDowngrade()
+    {
+        const string predecessor = "20261216034516_RecordPurchaseInvoicePayableOrigin";
+        const string migration = "20261216042002_RecordGoodsReceiptInventoryOrigin";
+        var schema = $"goods_origin_{Guid.NewGuid():N}";
+        var tenant = $"gr-{Guid.NewGuid():N}";
+        await using var administration = new Npgsql.NpgsqlConnection(_fixture.ConnectionString);
+        await administration.OpenAsync();
+        await using (var create = new Npgsql.NpgsqlCommand($"""CREATE SCHEMA "{schema}" """, administration))
+            await create.ExecuteNonQueryAsync();
+
+        try
+        {
+            var connection = new Npgsql.NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+                { SearchPath = schema, Pooling = false }.ConnectionString;
+            var options = new DbContextOptionsBuilder<InventoryDbContext>().UseNpgsql(connection).Options;
+            InventoryDbContext CreateContext() => new(options, new TestTenantContext(tenant));
+
+            await using var db = CreateContext();
+            await db.Database.MigrateAsync(predecessor);
+            var environment = await CreateEnvironmentAsync(tenant, orderedQuantity: 100, createContext: CreateContext);
+            await db.Database.MigrateAsync(migration);
+            (await db.Set<GoodsReceiptInventoryOrigin>().AnyAsync()).Should().BeFalse();
+            await db.Database.MigrateAsync(predecessor);
+            (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(migration);
+            await db.Database.MigrateAsync(migration);
+            (await db.PurchaseOrders.AnyAsync(order => order.Id == environment.PurchaseOrderId)).Should().BeTrue();
+
+            await using var intakeContext = CreateContext();
+            var receipt = await BuildService(intakeContext).PostGoodsReceiptAsync(
+                Receipt(environment, accepted: 60), environment.MutationScope, Actor);
+
+            var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.MigrateAsync(predecessor));
+            refused.SqlState.Should().Be("55000");
+            (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(migration);
+            var retained = await db.Set<GoodsReceiptInventoryOrigin>().AsNoTracking().SingleAsync();
+            retained.GoodsReceiptId.Should().Be(receipt.GoodsReceiptId);
+            var deletion = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+                db.Database.ExecuteSqlAsync($"""
+                    DELETE FROM "GoodsReceiptInventoryOrigins" WHERE "JournalEntryId" = {retained.JournalEntryId}
+                    """));
+            deletion.SqlState.Should().Be("55000");
+            (await db.JournalLines.AnyAsync(line => line.JournalEntryId == retained.JournalEntryId
+                && line.ChartOfAccountId == retained.GrniAccountId && line.Credit == 600m)).Should().BeTrue();
+        }
+        finally
+        {
+            await using var drop = new Npgsql.NpgsqlCommand($"""DROP SCHEMA "{schema}" CASCADE""", administration);
+            await drop.ExecuteNonQueryAsync();
+        }
     }
 
     [PostgreSqlFact]
@@ -343,15 +412,17 @@ public sealed class GoodsReceiptPostgreSqlTests
     private async Task<TestEnvironment> CreateEnvironmentAsync(
         string tenantId,
         int orderedQuantity,
-        bool approve = true)
+        bool approve = true,
+        Func<InventoryDbContext>? createContext = null)
     {
+        createContext ??= () => _fixture.CreateContext(tenantId);
         int companyId;
         int purchaseOrderId;
         int purchaseOrderLineId;
         int locationId;
         int inventoryAccountId;
         int grniAccountId;
-        await using (var setup = _fixture.CreateContext(tenantId))
+        await using (var setup = createContext())
         {
             var company = new Company
             {
@@ -468,7 +539,7 @@ public sealed class GoodsReceiptPostgreSqlTests
 
         // A fiscal year is required for the posting-date gate.
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        await using (var calendarContext = _fixture.CreateContext(tenantId))
+        await using (var calendarContext = createContext())
         {
             var calendar = new FiscalCalendarService(
                 calendarContext, new UnitOfWork(calendarContext), NullLogger<FiscalCalendarService>.Instance);
