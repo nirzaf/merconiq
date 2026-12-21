@@ -29,7 +29,7 @@ RUN mkdir -p /app/logs
 RUN mkdir -p /app/data/keys
 
 # === Runtime Stage ===
-FROM mcr.microsoft.com/dotnet/aspnet:11.0.1@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1@sha256:7307feb1b08419ff3d001b9f0280fbc090f5ec31f8de3caddac5b460e9e284a9 AS runtime
 # This .NET 11 index uses Ubuntu Resolute on amd64 and arm64.
 # Keep signed apt updates and require the verified glibc floor on both platforms.
 RUN . /etc/os-release && test "$ID:$VERSION_ID" = "ubuntu:26.04" \
